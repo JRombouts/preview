@@ -29,6 +29,8 @@ import {
   threadsFor,
 } from "./reviews.ts";
 import { exec } from "./db.ts";
+import { getConnInfo } from "@hono/node-server/conninfo";
+import { whoisLogin } from "./tailscale.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DIST = path.join(ROOT, "dist");
@@ -42,7 +44,7 @@ export interface AppOptions {
    * Remote mode (the listener that `tailscale serve` proxies to). Fails closed: every request must carry a
    * Tailscale identity header (set by tailscaled, stripped from client input) for an allow-listed login.
    */
-  remote?: { allowedUsers: string[] };
+  remote?: { allowedUsers: string[]; identity: "header" | "whois" };
 }
 
 export function createApp(opts: AppOptions = {}) {
@@ -52,9 +54,14 @@ export function createApp(opts: AppOptions = {}) {
 
   app.use("*", async (c, next) => {
     if (remoteUsers) {
-      const login = (c.req.header("tailscale-user-login") ?? "").toLowerCase();
+      // header: behind `tailscale serve` (tailscaled injects the identity). whois: listening directly on the
+      // tailnet interface; the WireGuard-authenticated source IP is resolved to its owner by tailscaled.
+      const login =
+        opts.remote!.identity === "whois"
+          ? ((await whoisLogin(String(getConnInfo(c).remote.address ?? "").replace(/^::ffff:/, ""))) ?? "")
+          : (c.req.header("tailscale-user-login") ?? "").toLowerCase();
       if (!login || !remoteUsers.has(login)) {
-        return c.text(login ? `Tailscale user ${login} is not allowed to use this review server.` : "Tailscale identity required.", 403);
+        return c.text(login ? `Tailscale user ${login} is not allowed to use this review server.` : "Tailscale identity required (tagged and unknown devices are not allowed).", 403);
       }
     }
     const host = (c.req.header("host") ?? "").replace(/:\d+$/, "");

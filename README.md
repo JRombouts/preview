@@ -110,20 +110,23 @@ are labelled.
 
 ## Remote access over Tailscale
 
-The normal server only listens on `127.0.0.1`. For access from your other devices, start a second, identity-gated
-listener and put it behind `tailscale serve`. It stays tailnet-only and is never exposed via Funnel:
+The normal server only listens on `127.0.0.1`. To use it from your other devices, add a listener on this
+machine's Tailscale IP. This needs no root and no `tailscale serve`:
 
 ```bash
-REVIEW_REMOTE_PORT=4318 REVIEW_ALLOWED_USERS=you@example.com \
-REVIEW_ALLOWED_HOSTS=<machine>.<tailnet>.ts.net review serve --no-open
-sudo tailscale serve --bg --https=8444 http://127.0.0.1:4318
-# → https://<machine>.<tailnet>.ts.net:8444
+REVIEW_TAILSCALE=1 REVIEW_ALLOWED_USERS=you@example.com review serve --no-open
+# → http://<machine>.<tailnet>.ts.net:4318   (port: REVIEW_REMOTE_PORT)
 ```
 
-The remote listener fails closed. Every request must carry the `Tailscale-User-Login` identity header, which
-`tailscaled` sets from the connecting device's owner, and that login must be in `REVIEW_ALLOWED_USERS`. Anyone else
-on the tailnet, and any tagged device, gets 403. This matters because the agents can edit files and run commands
-as you.
+Access fails closed: every connection's tailnet source IP is resolved with `tailscale whois`. A WireGuard-authenticated
+IP can't be spoofed, and the owning login must be in `REVIEW_ALLOWED_USERS`. Other people's devices, tagged devices,
+and anything unknown get a 403. This matters because the agents can edit files and run commands as you. Traffic is
+plain HTTP inside the WireGuard tunnel, so it is encrypted on the wire; clipboard copy (`y`) needs HTTPS and won't
+work there.
+
+Alternative: put `tailscale serve` in front (HTTPS, needs root once). Set `REVIEW_REMOTE_PORT=4318` *without*
+`REVIEW_TAILSCALE` to get a loopback listener that trusts the `Tailscale-User-Login` header tailscaled injects, then
+run `sudo tailscale serve --bg --https=8444 http://127.0.0.1:4318`.
 
 ## Data
 

@@ -7,6 +7,7 @@ import { isWorkdirBusy } from "./jobs.ts";
 import { getReview, listReviews, snapshot } from "./reviews.ts";
 import { getDb } from "./db.ts";
 import { gitFor } from "./git.ts";
+import { tailscaleSelf } from "./tailscale.ts";
 
 export const DEFAULT_PORT = Number(process.env.REVIEW_PORT || 4317);
 
@@ -51,19 +52,36 @@ if (process.argv[1]?.endsWith("server/main.ts")) {
 }
 
 /**
- * Optional second listener for remote access through `tailscale serve` (REVIEW_REMOTE_PORT). Bound to loopback
- * only; tailscaled connects to it and injects the caller's identity. Requires REVIEW_ALLOWED_USERS.
+ * Optional second listener for access from other devices on the tailnet. Fails closed: requires
+ * REVIEW_ALLOWED_USERS (Tailscale logins).
+ *
+ *   REVIEW_TAILSCALE=1            listen directly on this machine's Tailscale IP (port REVIEW_REMOTE_PORT, default
+ *                                 4318); callers are identified with `tailscale whois`. No root needed.
+ *   REVIEW_REMOTE_PORT=<port>     (without REVIEW_TAILSCALE) listen on loopback for `tailscale serve`, which injects
+ *                                 the Tailscale-User-Login header.
  */
 function startRemoteListener() {
-  const port = Number(process.env.REVIEW_REMOTE_PORT || 0);
+  const direct = process.env.REVIEW_TAILSCALE === "1" || process.env.REVIEW_TAILSCALE === "true";
+  const port = Number(process.env.REVIEW_REMOTE_PORT || (direct ? 4318 : 0));
   if (!port) return;
   const users = (process.env.REVIEW_ALLOWED_USERS || "").split(",").map((u) => u.trim()).filter(Boolean);
   if (!users.length) {
-    console.error("[review] REVIEW_REMOTE_PORT is set but REVIEW_ALLOWED_USERS is empty: remote listener NOT started");
+    console.error("[review] remote access requested but REVIEW_ALLOWED_USERS is empty: remote listener NOT started");
     return;
   }
-  const hosts = (process.env.REVIEW_ALLOWED_HOSTS || "").split(",").map((h) => h.trim().replace(/\.$/, "")).filter(Boolean);
-  const app = createApp({ allowedHosts: hosts, remote: { allowedUsers: users } });
-  serve({ fetch: app.fetch, port, hostname: "127.0.0.1" });
-  console.log(`[review] remote listener on 127.0.0.1:${port} for ${users.join(", ")} (hosts: ${hosts.join(", ") || "loopback only"})`);
+  const extraHosts = (process.env.REVIEW_ALLOWED_HOSTS || "").split(",").map((h) => h.trim().replace(/\.$/, "")).filter(Boolean);
+  if (!direct) {
+    const app = createApp({ allowedHosts: extraHosts, remote: { allowedUsers: users, identity: "header" } });
+    serve({ fetch: app.fetch, port, hostname: "127.0.0.1" });
+    console.log(`[review] remote listener (for tailscale serve) on 127.0.0.1:${port} for ${users.join(", ")}`);
+    return;
+  }
+  void tailscaleSelf()
+    .then((self) => {
+      const hosts = [self.ipv4, self.dnsName, self.hostName, ...extraHosts].filter(Boolean);
+      const app = createApp({ allowedHosts: hosts, remote: { allowedUsers: users, identity: "whois" } });
+      serve({ fetch: app.fetch, port, hostname: self.ipv4 });
+      console.log(`[review] tailnet listener on http://${self.dnsName || self.ipv4}:${port} for ${users.join(", ")}`);
+    })
+    .catch((e) => console.error(`[review] could not start tailnet listener: ${(e as Error).message}`));
 }
