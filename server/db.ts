@@ -1,0 +1,167 @@
+// SQLite persistence (node:sqlite, no native deps). All review state that is not a git object lives here.
+
+import { mkdirSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+// node:sqlite prints an ExperimentalWarning on import; silence just that one.
+const origEmit = process.emitWarning;
+process.emitWarning = function (warning: string | Error, ...rest: unknown[]) {
+  const msg = typeof warning === "string" ? warning : warning?.message;
+  if (msg && msg.includes("SQLite")) return;
+  return (origEmit as (...a: unknown[]) => void).call(process, warning, ...rest);
+} as typeof process.emitWarning;
+const { DatabaseSync } = await import("node:sqlite");
+
+export function dataDir(): string {
+  const dir = process.env.REVIEW_DATA_DIR || path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share"), "review");
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+type DB = InstanceType<typeof DatabaseSync>;
+let db: DB | null = null;
+
+const SCHEMA = `
+pragma journal_mode = wal;
+pragma foreign_keys = on;
+
+create table if not exists reviews (
+  id integer primary key,
+  title text not null,
+  repo_path text not null,
+  workdir text not null,
+  source text not null,            -- 'local' | 'github'
+  base_ref text not null,
+  head_ref text not null,          -- 'WORKTREE' or a ref
+  pr_number integer,
+  pr_url text,
+  gh_slug text,
+  description text,
+  created_at integer not null,
+  updated_at integer not null,
+  archived integer not null default 0
+);
+
+create table if not exists revisions (
+  id integer primary key,
+  review_id integer not null references reviews(id) on delete cascade,
+  seq integer not null,
+  base_commit text not null,
+  base_tree text not null,
+  head_commit text,
+  head_tree text not null,
+  snapshot_commit text not null,
+  cause text not null,
+  files integer not null default 0,
+  added integer not null default 0,
+  deleted integer not null default 0,
+  created_at integer not null,
+  unique (review_id, seq)
+);
+
+-- A mark says: "on revision rev_seq, in this blob, these lines were <kind> = value".
+-- Marks are immutable events; the current state of a line is the latest mark that maps onto it.
+create table if not exists marks (
+  id integer primary key,
+  review_id integer not null references reviews(id) on delete cascade,
+  rev_seq integer not null,
+  path text not null,
+  side text not null,              -- 'head' (added lines) | 'base' (deleted lines)
+  blob text not null,
+  lines text not null,             -- JSON [[from,to],...] inclusive ranges
+  kind text not null,              -- 'reviewed' | 'seen'
+  value integer not null,
+  user text not null default 'me',
+  created_at integer not null
+);
+create index if not exists marks_by_path on marks(review_id, path);
+
+-- File checkpoint: the latest revision at which the user had reviewed 100% of the file.
+create table if not exists checkpoints (
+  review_id integer not null references reviews(id) on delete cascade,
+  path text not null,
+  rev_seq integer not null,
+  user text not null default 'me',
+  created_at integer not null,
+  primary key (review_id, path, rev_seq, user)
+);
+
+create table if not exists threads (
+  id integer primary key,
+  review_id integer not null references reviews(id) on delete cascade,
+  rev_seq integer not null,
+  path text,                       -- null = change-set level
+  side text,                       -- 'head' | 'base'
+  blob text,
+  line_start integer,
+  line_end integer,
+  excerpt text,                    -- code at creation time (for outdated threads)
+  kind text not null default 'comment',  -- 'comment' | 'explain'
+  status text not null default 'open',   -- 'open' | 'resolved'
+  agent_sessions text not null default '{}', -- JSON agentId -> session id (for follow-ups)
+  created_at integer not null,
+  updated_at integer not null
+);
+create index if not exists threads_by_review on threads(review_id);
+
+create table if not exists comments (
+  id integer primary key,
+  thread_id integer not null references threads(id) on delete cascade,
+  author text not null,            -- 'me' or an agent id
+  body text not null,
+  job_id integer,
+  created_at integer not null
+);
+
+create table if not exists jobs (
+  id integer primary key,
+  review_id integer not null references reviews(id) on delete cascade,
+  thread_id integer references threads(id) on delete set null,
+  agent text not null,
+  kind text not null,              -- 'comment' | 'explain'
+  status text not null,            -- 'queued' | 'running' | 'done' | 'error' | 'cancelled'
+  activity text not null default '[]',
+  result text,
+  error text,
+  rev_before integer,
+  rev_after integer,
+  created_at integer not null,
+  finished_at integer
+);
+`;
+
+export function getDb(): DB {
+  if (db) return db;
+  const file = process.env.REVIEW_DB || path.join(dataDir(), "review.db");
+  db = new DatabaseSync(file);
+  db.exec(SCHEMA);
+  return db;
+}
+
+export function now(): number {
+  return Date.now();
+}
+
+export function q<T = Record<string, unknown>>(sql: string, ...params: unknown[]): T[] {
+  return getDb().prepare(sql).all(...(params as never[])) as T[];
+}
+export function q1<T = Record<string, unknown>>(sql: string, ...params: unknown[]): T | undefined {
+  return getDb().prepare(sql).get(...(params as never[])) as T | undefined;
+}
+export function exec(sql: string, ...params: unknown[]): { lastInsertRowid: number; changes: number } {
+  const r = getDb().prepare(sql).run(...(params as never[]));
+  return { lastInsertRowid: Number(r.lastInsertRowid), changes: Number(r.changes) };
+}
+export function tx<T>(fn: () => T): T {
+  const d = getDb();
+  d.exec("begin");
+  try {
+    const r = fn();
+    d.exec("commit");
+    return r;
+  } catch (e) {
+    d.exec("rollback");
+    throw e;
+  }
+}

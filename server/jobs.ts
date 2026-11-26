@@ -1,0 +1,382 @@
+// Agent jobs: a comment that @mentions an agent (or an Explain request) becomes a job. The job snapshots the
+// workdir first (so any pending human edits are isolated), runs the agent, snapshots again, and posts the
+// agent's answer back into the thread. Edits therefore always arrive as their own revision.
+
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+import { exec, now, q, q1, dataDir } from "./db.ts";
+import { AgentConfig, AgentMode, getAgent, mentionedAgents, runAgent } from "./agents.ts";
+import { publish } from "./events.ts";
+import { gitFor, splitLines } from "./git.ts";
+import {
+  CommentRow,
+  ReviewRow,
+  ThreadRow,
+  addComment,
+  changeSetFor,
+  getReview,
+  getThread,
+  revision,
+  snapshot,
+  threadComments,
+  threadsFor,
+} from "./reviews.ts";
+
+export interface Template {
+  id: string;
+  label: string;
+  mode: AgentMode;
+  scopes: ("changeset" | "file" | "lines")[];
+  ask: string;
+  hint: string;
+}
+
+export const TEMPLATES: Template[] = [
+  {
+    id: "explain",
+    label: "Explain",
+    mode: "read",
+    scopes: ["changeset", "file", "lines"],
+    hint: "What does this do and why?",
+    ask: "Explain this change to a reviewer who has not seen the code before: the intent, how it works step by step, the important invariants, and anything surprising. Prefer concrete references (`path:line`) over generalities.",
+  },
+  {
+    id: "diagram",
+    label: "Diagram",
+    mode: "read",
+    scopes: ["changeset", "file", "lines"],
+    hint: "Mermaid diagrams of control/data flow",
+    ask: "Explain this change visually. Produce one to three Mermaid diagrams (flowchart, sequenceDiagram, stateDiagram or classDiagram, whichever fits best) that show the control flow / data flow / structure, ideally contrasting before vs after. Keep node labels short. Follow each diagram with 2-4 sentences of explanation.",
+  },
+  {
+    id: "walkthrough",
+    label: "Guided tour",
+    mode: "read",
+    scopes: ["changeset", "file"],
+    hint: "Suggested reading order with notes",
+    ask: "Give the reviewer a guided tour of this change. Start with a 2-3 sentence summary of intent. Then give a numbered reading order: for each step, a `path:line` reference to where to look and one short paragraph about what to look for and how it connects to the previous step. Finish with what is NOT covered by the change (e.g. callers that might need updates).",
+  },
+  {
+    id: "bigpicture",
+    label: "Big picture",
+    mode: "read",
+    scopes: ["changeset", "file", "lines"],
+    hint: "How it fits into the architecture",
+    ask: "Explain how this change fits into the bigger picture of the codebase. Which modules, callers and callees are affected? What assumptions elsewhere does it rely on or change? Include a Mermaid diagram of the affected components and their relationships, highlighting what changed.",
+  },
+  {
+    id: "risks",
+    label: "Risks",
+    mode: "read",
+    scopes: ["changeset", "file", "lines"],
+    hint: "What could break? Edge cases, perf, security",
+    ask: "Act as a skeptical senior reviewer. List the concrete risks in this change, most severe first: correctness bugs, edge cases, concurrency, performance, security, API/compat. For each: `path:line`, what could go wrong, and how to verify. Do not pad the list; say so if it looks solid.",
+  },
+  {
+    id: "tests",
+    label: "Tests",
+    mode: "read",
+    scopes: ["changeset", "file", "lines"],
+    hint: "Coverage and missing tests",
+    ask: "Which existing tests exercise this change, and what is not covered? Propose the most valuable missing test cases (name + what it asserts), most important first.",
+  },
+  {
+    id: "benchmark",
+    label: "Benchmark",
+    mode: "exec",
+    scopes: ["file", "lines"],
+    hint: "Write & run a micro-benchmark (base vs head)",
+    ask: "Measure the performance impact of this code. Write a small, self-contained micro-benchmark in the scratch directory given below (NOT in the repository), comparing the base implementation with the head implementation where possible (use `git show <base>:<path>` to obtain the old version). Run it, then report: methodology, a Markdown table of results (with units and variance), and a one-paragraph interpretation. If a fair benchmark is not possible, explain why and do a complexity analysis instead. Do not modify files in the repository.",
+  },
+];
+
+// ---------------------------------------------------------------------------------------------------------
+
+interface Lock {
+  busy: boolean;
+  waiters: (() => void)[];
+}
+const editLocks = new Map<string, Lock>();
+async function withEditLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  let l = editLocks.get(key);
+  if (!l) editLocks.set(key, (l = { busy: false, waiters: [] }));
+  if (l.busy) await new Promise<void>((r) => l!.waiters.push(r));
+  l.busy = true;
+  try {
+    return await fn();
+  } finally {
+    l.busy = false;
+    l.waiters.shift()?.();
+  }
+}
+
+const controllers = new Map<number, AbortController>();
+
+/** True while an editing agent is working in this directory (don't snapshot half-finished edits). */
+export function isWorkdirBusy(dir: string): boolean {
+  return !!editLocks.get(dir)?.busy;
+}
+
+export interface JobRow {
+  id: number;
+  review_id: number;
+  thread_id: number | null;
+  agent: string;
+  kind: string;
+  status: string;
+  activity: string;
+  result: string | null;
+  error: string | null;
+  rev_before: number | null;
+  rev_after: number | null;
+  created_at: number;
+  finished_at: number | null;
+}
+
+export function jobDTO(j: JobRow) {
+  return { ...j, activity: JSON.parse(j.activity || "[]") as string[] };
+}
+
+export function listJobs(reviewId: number) {
+  return q<JobRow>("select * from jobs where review_id = ? order by id desc limit 200", reviewId).map(jobDTO);
+}
+
+function emitJob(id: number) {
+  const j = q1<JobRow>("select * from jobs where id = ?", id);
+  if (j) publish({ type: "job", reviewId: j.review_id, job: jobDTO(j) });
+}
+
+export function cancelJob(id: number) {
+  controllers.get(id)?.abort();
+  exec("update jobs set status = 'cancelled', finished_at = ? where id = ? and status in ('queued')", now(), id);
+  emitJob(id);
+}
+
+/** Called after a human comment is added: dispatch every @mentioned agent. */
+export function dispatchMentions(review: ReviewRow, thread: ThreadRow, comment: CommentRow, mode?: AgentMode): number[] {
+  const agents = mentionedAgents(comment.body);
+  return agents.map((a) => enqueue(review, thread, a, "comment", mode ?? "edit"));
+}
+
+export function enqueue(review: ReviewRow, thread: ThreadRow, agent: AgentConfig, kind: string, mode: AgentMode): number {
+  const t = now();
+  const { lastInsertRowid: id } = exec(
+    "insert into jobs (review_id, thread_id, agent, kind, status, created_at) values (?, ?, ?, ?, 'queued', ?)",
+    review.id,
+    thread.id,
+    agent.id,
+    kind,
+    t,
+  );
+  emitJob(id);
+  void runJob(id, mode).catch((e) => console.error("[review] job", id, e));
+  return id;
+}
+
+async function runJob(id: number, mode: AgentMode) {
+  const job = q1<JobRow>("select * from jobs where id = ?", id)!;
+  const review = getReview(job.review_id);
+  const agent = getAgent(job.agent);
+  if (!agent) return fail(id, `unknown agent ${job.agent}`);
+  const ctrl = new AbortController();
+  controllers.set(id, ctrl);
+  const activity: string[] = [];
+  let flushTimer: NodeJS.Timeout | null = null;
+  const flush = () => {
+    flushTimer = null;
+    exec("update jobs set activity = ? where id = ?", JSON.stringify(activity.slice(-300)), id);
+  };
+  const onActivity = (line: string) => {
+    activity.push(line);
+    publish({ type: "job-activity", reviewId: review.id, jobId: id, line });
+    if (!flushTimer) flushTimer = setTimeout(flush, 800);
+  };
+
+  const body = async () => {
+    if (ctrl.signal.aborted) return;
+    exec("update jobs set status = 'running' where id = ?", id);
+    emitJob(id);
+    const before = await snapshot(review, "before agent");
+    exec("update jobs set rev_before = ? where id = ?", before.revision.seq, id);
+    const thread = getThread(job.thread_id!);
+    const sessions = JSON.parse(thread.agent_sessions || "{}") as Record<string, string>;
+    const prior = sessions[agent.id] ?? null;
+    const scratchDir = mode === "exec" ? path.join(dataDir(), "scratch", `job-${id}`) : undefined;
+    if (scratchDir) mkdirSync(scratchDir, { recursive: true });
+    const ctx = await buildPrompt(review, before.revision.seq, thread, agent, mode, { followUp: !!prior, scratchDir });
+    try {
+      const res = await runAgent({
+        agent,
+        mode,
+        cwd: review.workdir,
+        prompt: ctx.prompt,
+        messages: ctx.messages,
+        session: prior,
+        scratchDir,
+        onActivity,
+        signal: ctrl.signal,
+      });
+      if (res.session && res.session !== prior) {
+        sessions[agent.id] = res.session;
+        exec("update threads set agent_sessions = ? where id = ?", JSON.stringify(sessions), thread.id);
+      }
+      let after: number | null = null;
+      if (mode !== "read") {
+        const s = await snapshot(review, `@${agent.id} (job ${id})`);
+        if (s.created) after = s.revision.seq;
+      }
+      flush();
+      exec("update jobs set status = 'done', result = ?, rev_after = ?, finished_at = ? where id = ?", res.text, after, now(), id);
+      addComment(thread.id, agent.id, res.text, id);
+      publish({ type: "thread", reviewId: review.id, threadId: thread.id });
+      emitJob(id);
+    } catch (e) {
+      flush();
+      // Even a failed/cancelled agent may have edited files: capture them.
+      if (mode !== "read") {
+        const s = await snapshot(review, `@${agent.id} (job ${id}, ${ctrl.signal.aborted ? "cancelled" : "failed"})`).catch(() => null);
+        if (s?.created) exec("update jobs set rev_after = ? where id = ?", s.revision.seq, id);
+      }
+      if (ctrl.signal.aborted) {
+        exec("update jobs set status = 'cancelled', finished_at = ? where id = ?", now(), id);
+        emitJob(id);
+      } else fail(id, (e as Error).message);
+    } finally {
+      controllers.delete(id);
+    }
+  };
+
+  try {
+    if (mode === "read") await body();
+    else await withEditLock(review.workdir, body);
+  } catch (e) {
+    fail(id, (e as Error).message);
+  }
+}
+
+function fail(id: number, msg: string) {
+  exec("update jobs set status = 'error', error = ?, finished_at = ? where id = ?", msg, now(), id);
+  const j = q1<JobRow>("select * from jobs where id = ?", id);
+  if (j?.thread_id) {
+    addComment(j.thread_id, j.agent, `⚠️ **${j.agent} failed:** ${msg.slice(0, 2000)}`, id);
+    publish({ type: "thread", reviewId: j.review_id, threadId: j.thread_id });
+  }
+  emitJob(id);
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Prompt construction
+
+const LANG_BY_EXT: Record<string, string> = { ts: "ts", tsx: "tsx", js: "js", py: "python", rs: "rust", go: "go", java: "java", rb: "ruby", c: "c", h: "c", cc: "cpp", cpp: "cpp", hpp: "cpp", cs: "csharp", kt: "kotlin", swift: "swift", sh: "bash", md: "markdown", json: "json", yaml: "yaml", yml: "yaml", sql: "sql" };
+
+async function buildPrompt(
+  review: ReviewRow,
+  seq: number,
+  thread: ThreadRow,
+  agent: AgentConfig,
+  mode: AgentMode,
+  opts: { followUp: boolean; scratchDir?: string },
+): Promise<{ prompt: string; messages?: { role: "system" | "user" | "assistant"; content: string }[] }> {
+  const rev = revision(review.id, seq);
+  const cs = await changeSetFor(review, rev);
+  const git = gitFor(review.workdir);
+  const comments = threadComments(thread.id);
+  const threads = await threadsFor(review, seq);
+  const anchor = threads.find((t) => t.id === thread.id)?.anchor ?? null;
+  const stateless = agent.type === "openai";
+  const latest = [...comments].reverse().find((c) => c.author === "me");
+
+  const lines: string[] = [];
+  const headDesc = review.head_ref === "WORKTREE" ? "the current working tree (including uncommitted changes)" : review.head_ref;
+  if (!opts.followUp) {
+    lines.push(
+      `You are @${agent.id}, an AI agent embedded in a code review tool. A human is reviewing a change set and is talking to you in a review thread. Your final message is posted verbatim as your reply in that thread.`,
+      "",
+      "## Change under review",
+      `- Title: ${review.title}`,
+      `- Working directory: ${review.workdir}`,
+      `- Base: ${rev.base_commit} (${review.base_ref})`,
+      `- Head: ${headDesc} — review revision r${rev.seq}`,
+      `- The full change is \`git diff ${rev.base_commit}\` in the working directory${review.source === "github" ? ` (GitHub PR ${review.pr_url})` : ""}.`,
+    );
+    if (review.description?.trim()) lines.push("", "### Description", review.description.trim().slice(0, 4000));
+    lines.push("", `### Files (${cs.files.length})`);
+    for (const f of cs.files.slice(0, 300)) {
+      const tag = f.status === "R" ? `${f.oldPath} → ${f.path}` : f.path;
+      lines.push(`- ${f.status} ${tag} (+${f.added} −${f.deleted})${f.generated ? " [generated]" : ""}`);
+    }
+    if (cs.files.length > 300) lines.push(`- … and ${cs.files.length - 300} more`);
+  } else {
+    lines.push(`(Follow-up in the same review thread. The change is now at review revision r${rev.seq}; base ${rev.base_commit}.)`);
+  }
+
+  lines.push("", "## Thread anchor");
+  if (!thread.path) lines.push("The whole change set.");
+  else if (!thread.line_start) lines.push(`The whole file \`${thread.path}\`.`);
+  else {
+    const where = anchor ?? { path: thread.path, side: thread.side ?? "head", line: thread.line_end!, lineStart: thread.line_start };
+    const f = cs.byPath.get(where.path);
+    const blob = f ? (where.side === "base" ? f.oldBlob : f.newBlob) : null;
+    const text = splitLines(await git.blobText(blob));
+    const from = Math.max(1, where.lineStart - 8);
+    const to = Math.min(text.length, where.line + 8);
+    const ext = where.path.split(".").pop() ?? "";
+    lines.push(
+      `\`${where.path}\` lines ${where.lineStart}-${where.line} (${where.side === "base" ? "the OLD/base version — these lines were deleted or changed" : "the new version"})${anchor ? "" : " — note: the code has changed since this comment was written; the original excerpt follows"}:`,
+      "```" + (LANG_BY_EXT[ext] ?? ""),
+    );
+    if (anchor && text.length) {
+      for (let i = from; i <= to; i++) lines.push(`${i >= where.lineStart && i <= where.line ? ">" : " "}${String(i).padStart(5)} ${text[i - 1]}`);
+    } else lines.push(thread.excerpt ?? "");
+    lines.push("```");
+  }
+
+  if (!opts.followUp && comments.length > 1) {
+    lines.push("", "## Thread so far");
+    for (const c of comments.slice(0, -1)) lines.push(`**${c.author === "me" ? "reviewer" : "@" + c.author}:** ${c.body}`, "");
+  }
+
+  lines.push("", "## Reviewer's message", latest?.body ?? "(none)", "", "## How to respond");
+  if (mode === "edit" && !stateless) {
+    lines.push(
+      "- If the reviewer asks a question, answer it; do not change files.",
+      "- If the reviewer asks for a change, make it directly in the working tree files. Keep it minimal and focused on the request. Do NOT commit, stage, stash, switch branches or reset. Your edits will be shown to the reviewer as a new revision of the change set.",
+      "- After editing, summarise what you changed and why in a few bullet points with `path:line` references.",
+    );
+  } else if (mode === "exec") {
+    lines.push(`- You may run commands. Use the scratch directory ${opts.scratchDir} for any files you create; do not modify the repository.`);
+  } else {
+    lines.push("- This is a read-only request: investigate as needed, but do not modify any files.");
+    if (stateless) lines.push("- If a code change would help, propose it as a unified diff in a ```diff block.");
+  }
+  lines.push(
+    "- Format: GitHub-flavoured Markdown. Use ```mermaid fenced blocks for diagrams. Refer to code as `path:line` (repo-relative) so the reviewer can click through.",
+    "- Be direct and concrete; the reviewer's time is the bottleneck.",
+  );
+
+  if (stateless) {
+    // Stateless chat models cannot read the repo: include the relevant diff text.
+    const ctxLines: string[] = [];
+    const files = thread.path ? cs.files.filter((f) => f.path === thread.path) : cs.files.filter((f) => !f.generated && !f.binary).slice(0, 40);
+    let budget = 120_000;
+    for (const f of files) {
+      const patch = await git.run(["diff", "--no-color", "-U5", rev.base_tree, rev.head_tree, "--", f.path], { allowFail: true });
+      if (patch.length > budget) break;
+      budget -= patch.length;
+      ctxLines.push(patch);
+    }
+    const system = lines.join("\n");
+    const history: { role: "system" | "user" | "assistant"; content: string }[] = [
+      { role: "system", content: system },
+      { role: "user", content: "Here is the relevant part of the diff:\n\n```diff\n" + ctxLines.join("\n") + "\n```" },
+    ];
+    for (const c of comments.slice(0, -1)) history.push({ role: c.author === agent.id ? "assistant" : "user", content: c.body });
+    history.push({ role: "user", content: latest?.body ?? "" });
+    return { prompt: system, messages: history };
+  }
+  return { prompt: lines.join("\n") };
+}
+
+export function templateById(id: string) {
+  return TEMPLATES.find((t) => t.id === id);
+}

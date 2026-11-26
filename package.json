@@ -1,0 +1,45 @@
+{
+  "name": "review",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local-first code review environment optimised for human understanding of (LLM-written) change sets",
+  "bin": {
+    "review": "bin/review.js"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n server,web \"npm:dev:server\" \"npm:dev:web\"",
+    "dev:server": "tsx watch server/main.ts",
+    "dev:web": "vite",
+    "build": "vite build",
+    "start": "tsx server/main.ts",
+    "test": "node --import tsx --test --test-reporter=spec test/*.test.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "diff": "^9.0.0",
+    "hono": "^4.13.22"
+  },
+  "devDependencies": {
+    "@tanstack/react-virtual": "^3.14.28",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "concurrently": "^10.0.7",
+    "dompurify": "^3.5.0",
+    "marked": "^18.3.0",
+    "mermaid": "^12.3.0",
+    "playwright-core": "^1.65.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "shiki": "^4.6.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8"
+  }
+}
