@@ -89,6 +89,18 @@ export const commands: Command[] = [
     when: inReview,
   },
   { id: "prev-unreviewed", title: "Previous unreviewed change", section: "Navigate", keys: ["Shift+U"], run: () => nextUnreviewed(-1), when: inReview },
+  {
+    id: "center",
+    title: "Center the cursor line on screen",
+    section: "Navigate",
+    keys: ["z"],
+    run: () => {
+      const c = getState().cursor;
+      const i = c ? nav.index.get(c) : undefined;
+      if (i !== undefined) nav.scrollToIndex(i, "center");
+    },
+    when: inReview,
+  },
   { id: "top", title: "Go to top", section: "Navigate", keys: ["g g", "Home"], run: () => setCursor(0, { align: "start" }), when: inReview },
   { id: "bottom", title: "Go to bottom", section: "Navigate", keys: ["Shift+G", "End"], run: () => setCursor(nav.rows.length - 1), when: inReview },
   {

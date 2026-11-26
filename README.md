@@ -53,7 +53,7 @@ Tests: `npm test`. Typecheck: `npm run typecheck`.
 | `⇧R` | toggle the whole file reviewed |
 | `u` / `⇧U` | next / previous change that still needs review |
 | `h` | focus mode: hide everything you've already reviewed |
-| `n` / `p` | next / previous file · `t` or `⌘P` go to file |
+| `n` / `p` | next / previous file · `t` or `⌘P` go to file · `z` center the cursor line |
 | `c` | comment · `a` ask the default agent · `e` explain / diagram / benchmark · `⇧E` explain the whole change |
 | `w` | hide whitespace-only changes · `x` collapse file · `⇧X` full file context · `Enter` expand gap |
 | `v` | compare revisions (interdiff) · `⇧V` what changed in the last revision · `.` load latest revision |
