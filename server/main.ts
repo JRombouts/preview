@@ -15,6 +15,7 @@ export function startServer(port = DEFAULT_PORT, host = "127.0.0.1") {
   const app = createApp();
   const server = serve({ fetch: app.fetch, port, hostname: host });
   console.log(`[review] listening on http://localhost:${port}`);
+  startRemoteListener();
 
   // Watch workdirs of reviews someone is looking at; new edits (human or agent) become new revisions.
   const POLL_MS = Number(process.env.REVIEW_POLL_MS || 3000);
@@ -47,4 +48,22 @@ export function startServer(port = DEFAULT_PORT, host = "127.0.0.1") {
 
 if (process.argv[1]?.endsWith("server/main.ts")) {
   startServer();
+}
+
+/**
+ * Optional second listener for remote access through `tailscale serve` (REVIEW_REMOTE_PORT). Bound to loopback
+ * only; tailscaled connects to it and injects the caller's identity. Requires REVIEW_ALLOWED_USERS.
+ */
+function startRemoteListener() {
+  const port = Number(process.env.REVIEW_REMOTE_PORT || 0);
+  if (!port) return;
+  const users = (process.env.REVIEW_ALLOWED_USERS || "").split(",").map((u) => u.trim()).filter(Boolean);
+  if (!users.length) {
+    console.error("[review] REVIEW_REMOTE_PORT is set but REVIEW_ALLOWED_USERS is empty: remote listener NOT started");
+    return;
+  }
+  const hosts = (process.env.REVIEW_ALLOWED_HOSTS || "").split(",").map((h) => h.trim().replace(/\.$/, "")).filter(Boolean);
+  const app = createApp({ allowedHosts: hosts, remote: { allowedUsers: users } });
+  serve({ fetch: app.fetch, port, hostname: "127.0.0.1" });
+  console.log(`[review] remote listener on 127.0.0.1:${port} for ${users.join(", ")} (hosts: ${hosts.join(", ") || "loopback only"})`);
 }

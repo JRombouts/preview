@@ -108,6 +108,23 @@ replies to and resolves threads (`reply_to_thread`), leaves notes for you (`add_
 `snapshot` so its work shows up as a new revision to review. Set `REVIEW_AGENT_NAME` to change how its comments
 are labelled.
 
+## Remote access over Tailscale
+
+The normal server only listens on `127.0.0.1`. For access from your other devices, start a second, identity-gated
+listener and put it behind `tailscale serve`. It stays tailnet-only and is never exposed via Funnel:
+
+```bash
+REVIEW_REMOTE_PORT=4318 REVIEW_ALLOWED_USERS=you@example.com \
+REVIEW_ALLOWED_HOSTS=<machine>.<tailnet>.ts.net review serve --no-open
+sudo tailscale serve --bg --https=8444 http://127.0.0.1:4318
+# → https://<machine>.<tailnet>.ts.net:8444
+```
+
+The remote listener fails closed. Every request must carry the `Tailscale-User-Login` identity header, which
+`tailscaled` sets from the connecting device's owner, and that login must be in `REVIEW_ALLOWED_USERS`. Anyone else
+on the tailnet, and any tagged device, gets 403. This matters because the agents can edit files and run commands
+as you.
+
 ## Data
 
 Everything lives in `~/.local/share/review` (override with `REVIEW_DATA_DIR`): the SQLite database, PR clones and

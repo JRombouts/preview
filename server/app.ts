@@ -36,11 +36,27 @@ const DIST = path.join(ROOT, "dist");
 const num = (v: string | undefined | null) => (v == null || v === "" ? null : Number(v));
 const bool = (v: string | undefined | null) => v === "1" || v === "true";
 
-export function createApp(opts: { allowedHosts?: string[] } = {}) {
+export interface AppOptions {
+  allowedHosts?: string[];
+  /**
+   * Remote mode (the listener that `tailscale serve` proxies to). Fails closed: every request must carry a
+   * Tailscale identity header (set by tailscaled, stripped from client input) for an allow-listed login.
+   */
+  remote?: { allowedUsers: string[] };
+}
+
+export function createApp(opts: AppOptions = {}) {
   const app = new Hono();
   const allowed = new Set(["localhost", "127.0.0.1", "[::1]", ...(opts.allowedHosts ?? [])]);
+  const remoteUsers = opts.remote ? new Set(opts.remote.allowedUsers.map((u) => u.trim().toLowerCase()).filter(Boolean)) : null;
 
   app.use("*", async (c, next) => {
+    if (remoteUsers) {
+      const login = (c.req.header("tailscale-user-login") ?? "").toLowerCase();
+      if (!login || !remoteUsers.has(login)) {
+        return c.text(login ? `Tailscale user ${login} is not allowed to use this review server.` : "Tailscale identity required.", 403);
+      }
+    }
     const host = (c.req.header("host") ?? "").replace(/:\d+$/, "");
     if (!allowed.has(host)) return c.text("forbidden host", 403);
     if (c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.path.startsWith("/api/")) {
