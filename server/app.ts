@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gitFor } from "./git.ts";
 import { agentInfos, getAgent } from "./agents.ts";
-import { subscribe } from "./events.ts";
+import { publish, subscribe } from "./events.ts";
 import { TEMPLATES, cancelJob, dispatchMentions, enqueue, listJobs, templateById } from "./jobs.ts";
 import {
   HttpError,
@@ -108,24 +108,31 @@ export function createApp(opts: { allowedHosts?: string[] } = {}) {
   app.post("/api/reviews/:id/threads", async (c) => {
     const r = getReview(Number(c.req.param("id")));
     const b = await c.req.json();
+    const author = typeof b.author === "string" && b.author.trim() ? b.author.trim().slice(0, 40) : "me";
     const t = await createThread(r, b.rev ?? null, b);
-    const comment = addComment(t.id, "me", String(b.body ?? ""));
-    const jobs = dispatchMentions(r, t, comment, b.mode);
+    const comment = addComment(t.id, author, String(b.body ?? ""));
+    // Only human comments dispatch @mentions (agents talking to agents could loop).
+    const jobs = author === "me" ? dispatchMentions(r, t, comment, b.mode) : [];
+    publish({ type: "thread", reviewId: r.id, threadId: t.id });
     return c.json({ thread: t, comment, jobs });
   });
   app.post("/api/threads/:tid/comments", async (c) => {
     const t = getThread(Number(c.req.param("tid")));
     const r = getReview(t.review_id);
     const b = await c.req.json();
-    const comment = addComment(t.id, "me", String(b.body ?? ""));
-    if (t.status === "resolved") setThreadStatus(t.id, "open");
-    const jobs = dispatchMentions(r, t, comment, b.mode);
+    const author = typeof b.author === "string" && b.author.trim() ? b.author.trim().slice(0, 40) : "me";
+    const comment = addComment(t.id, author, String(b.body ?? ""));
+    if (b.resolve) setThreadStatus(t.id, "resolved");
+    else if (t.status === "resolved" && author === "me") setThreadStatus(t.id, "open");
+    const jobs = author === "me" ? dispatchMentions(r, t, comment, b.mode) : [];
+    publish({ type: "thread", reviewId: r.id, threadId: t.id });
     return c.json({ comment, jobs });
   });
   app.patch("/api/threads/:tid", async (c) => {
     const t = getThread(Number(c.req.param("tid")));
     const b = await c.req.json();
     if (b.status) setThreadStatus(t.id, b.status);
+    publish({ type: "thread", reviewId: t.review_id, threadId: t.id });
     return c.json({ ok: true });
   });
   app.delete("/api/threads/:tid", (c) => {

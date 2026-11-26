@@ -1,0 +1,502 @@
+// The virtualised change-set view. Only rows near the viewport exist in the DOM, file details are fetched
+// as they approach the viewport, and syntax highlighting arrives asynchronously from a worker.
+
+import { memo, useEffect, useMemo, useReducer, useRef } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { Row, estimateRow, fileRows } from "../rows";
+import { ensureDetails, getState, markFile, markSeen, setCompare, setState, toggleReviewed, useStore, explain, MarkTarget } from "../store";
+import { getTokens, onHighlight, requestHighlight } from "../highlight";
+import { nav, isLine, setCursor, gotoFile } from "../nav";
+import { Composer, ThreadView } from "./Thread";
+import type { FileDetail, FileEntry, LineMeta } from "../types";
+
+const MAX_RENDER = 2000;
+
+function renderCode(text: string, toks: number[] | undefined, ir: [number, number][] | undefined) {
+  if (text.length > MAX_RENDER) text = text.slice(0, MAX_RENDER);
+  if (!text) return null;
+  // Merge token boundaries and intra-line change ranges into one segment list.
+  const cuts = new Set<number>([0, text.length]);
+  const tokCls: { s: number; e: number; c: number }[] = [];
+  if (toks) {
+    let p = 0;
+    for (let i = 0; i < toks.length; i += 2) {
+      const e = Math.min(text.length, p + toks[i]);
+      tokCls.push({ s: p, e, c: toks[i + 1] });
+      cuts.add(p);
+      cuts.add(e);
+      p = e;
+    }
+  }
+  if (ir) for (const [a, b] of ir) (cuts.add(Math.min(a, text.length)), cuts.add(Math.min(b, text.length)));
+  const sorted = [...cuts].sort((a, b) => a - b);
+  const out: React.ReactNode[] = [];
+  let ti = 0;
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const s = sorted[i];
+    const e = sorted[i + 1];
+    if (e <= s) continue;
+    while (ti < tokCls.length && tokCls[ti].e <= s) ti++;
+    const c = ti < tokCls.length && tokCls[ti].s <= s ? `k${tokCls[ti].c}` : "";
+    const hot = ir?.some(([a, b]) => s >= a && e <= b);
+    out.push(
+      <span key={s} className={hot ? `${c} ir` : c || undefined}>
+        {text.slice(s, e)}
+      </span>,
+    );
+  }
+  return out;
+}
+
+const StateBar = ({ m, kind }: { m?: LineMeta; kind: string }) => {
+  if (kind === "ctx" || !m) return <span className="st" />;
+  const s = m.s === "r" ? "r" : m.s === "n" ? "n" : m.seen ? "seen" : "u";
+  const title = s === "r" ? "Reviewed" : s === "n" ? "New since your review" : s === "seen" ? "Seen (scrolled past) — not marked reviewed" : "Not reviewed yet";
+  return <span className={`st st-${s}`} title={title} />;
+};
+
+interface LineProps {
+  row: Extract<Row, { t: "line" }>;
+  d: FileDetail;
+  text: string;
+  toks: number[] | undefined;
+  cursor: boolean;
+  selected: boolean;
+}
+
+const LineRow = memo(function LineRow({ row, d, text, toks, cursor, selected }: LineProps) {
+  const m = row.kind === "add" ? d.add[row.n] : row.kind === "del" ? d.del[row.o] : undefined;
+  const cls = ["line", row.kind, m?.s === "r" ? "is-r" : m?.s === "n" ? "is-n" : "", m?.ws ? "is-ws" : "", m?.mv ? "is-mv" : "", cursor ? "cursor" : "", selected ? "sel" : ""]
+    .filter(Boolean)
+    .join(" ");
+  return (
+    <div className={cls}>
+      <StateBar m={m} kind={row.kind} />
+      <span className="ln">{row.kind !== "add" ? row.o : ""}</span>
+      <span className="ln">{row.kind !== "del" ? row.n : ""}</span>
+      <button
+        className="add-comment"
+        title="Comment (c)"
+        onClick={(e) => {
+          e.stopPropagation();
+          setState({
+            composer: { path: row.path, side: row.kind === "del" ? "base" : "head", lineStart: row.kind === "del" ? row.o : row.n, lineEnd: row.kind === "del" ? row.o : row.n },
+          });
+        }}
+      >
+        +
+      </button>
+      <span className="sign">{row.kind === "add" ? "+" : row.kind === "del" ? "−" : " "}</span>
+      <span className="code">
+        {renderCode(text, toks, m?.ir)}
+        {"​"}
+      </span>
+      {m?.mv && (
+        <span
+          className="badge mv"
+          title={`Moved ${row.kind === "add" ? "from" : "to"} ${m.mv[0]}:${m.mv[1]}${m.mv[2] ? " (re-indented)" : ""}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            gotoFile(m.mv![0], m.mv![1], row.kind === "add" ? "base" : "head");
+          }}
+        >
+          {row.kind === "add" ? "↤" : "↦"} moved{m.mv[2] ? " ⇥" : ""}
+        </span>
+      )}
+      {m?.ws && <span className="badge ws" title="Whitespace-only change">␣</span>}
+    </div>
+  );
+});
+
+function Progress({ f }: { f: FileEntry }) {
+  const pct = f.total ? Math.round((100 * f.reviewed) / f.total) : 100;
+  return (
+    <span className="fprog" title={`${f.reviewed}/${f.total} changed lines reviewed${f.fresh ? `, ${f.fresh} new since your review` : ""}`}>
+      <span className="bar">
+        <span className="fill" style={{ width: `${pct}%` }} />
+      </span>
+      {f.fresh > 0 && <span className="badge new">{f.fresh} new</span>}
+    </span>
+  );
+}
+
+const FileHeader = memo(function FileHeader({ f, d, collapsed, cursor, sticky }: { f: FileEntry; d?: FileDetail; collapsed: boolean; cursor: boolean; sticky?: boolean }) {
+  const compare = useStore((s) => s.compare);
+  const agent = useStore((s) => s.defaultAgent);
+  const rev = useStore((s) => s.rev);
+  const done = f.total > 0 && f.reviewed === f.total;
+  const toggleCollapse = () => {
+    const s = getState();
+    const c = new Set(s.collapsed);
+    if (c.has(f.path)) c.delete(f.path);
+    else c.add(f.path);
+    setState({ collapsed: c });
+  };
+  return (
+    <div className={`file-head ${cursor ? "cursor" : ""} ${done ? "done" : ""} ${sticky ? "sticky" : ""}`} onClick={toggleCollapse}>
+      <span className="chev">{collapsed ? "▸" : "▾"}</span>
+      <span className={`status s-${f.status}`}>{f.status}</span>
+      <span className="fpath" title={f.path}>
+        {f.status === "R" && f.oldPath !== f.path ? (
+          <>
+            <span className="muted">{f.oldPath} → </span>
+            {f.path}
+          </>
+        ) : (
+          f.path
+        )}
+      </span>
+      <span className="counts">
+        <span className="plus">+{compare !== null ? (f.interAdded ?? 0) : f.added}</span> <span className="minus">−{compare !== null ? (f.interDeleted ?? 0) : f.deleted}</span>
+      </span>
+      {f.generated && <span className="tag">generated</span>}
+      {f.wsOnly > 0 && <span className="tag" title="lines that only changed whitespace">{f.wsOnly} ws</span>}
+      {f.moved > 0 && <span className="tag mv" title="lines moved from/to elsewhere">{f.moved} moved</span>}
+      {f.openThreads > 0 && <span className="tag">💬 {f.openThreads}</span>}
+      <span className="spacer" />
+      {d?.baseline && d.baseline < rev && compare === null && (
+        <button
+          className="mini"
+          title="Interdiff: what changed in this change set since you reviewed this file"
+          onClick={(e) => {
+            e.stopPropagation();
+            void setCompare(d.baseline);
+          }}
+        >
+          Δ since r{d.baseline}
+        </button>
+      )}
+      <button
+        className="mini"
+        title="Ask the default agent to explain this file's changes (e)"
+        onClick={(e) => {
+          e.stopPropagation();
+          void explain("explain", agent, { path: f.path, side: null, lineStart: null, lineEnd: null });
+        }}
+      >
+        Explain
+      </button>
+      {compare === null && <Progress f={f} />}
+      {compare === null && (
+        <button
+          className={`mini check ${done ? "on" : ""}`}
+          title="Mark whole file reviewed (Shift+R)"
+          onClick={(e) => {
+            e.stopPropagation();
+            void markFile(f.path);
+          }}
+        >
+          {done ? "✓ Reviewed" : "Mark reviewed"}
+        </button>
+      )}
+    </div>
+  );
+});
+
+export function DiffView() {
+  const files = useStore((s) => s.files);
+  const details = useStore((s) => s.details);
+  const blobs = useStore((s) => s.blobs);
+  const threads = useStore((s) => s.threads);
+  const composer = useStore((s) => s.composer);
+  const collapsed = useStore((s) => s.collapsed);
+  const fullContext = useStore((s) => s.fullContext);
+  const expandedGaps = useStore((s) => s.expandedGaps);
+  const expandedForced = useStore((s) => s.expandedForced);
+  const hideReviewed = useStore((s) => s.hideReviewed);
+  const cursor = useStore((s) => s.cursor);
+  const anchor = useStore((s) => s.anchor);
+  const wrap = useStore((s) => s.wrap);
+  const compare = useStore((s) => s.compare);
+  const filesLoading = useStore((s) => s.filesLoading);
+  const [hv, bump] = useReducer((x: number) => x + 1, 0);
+  useEffect(() => onHighlight(bump), []);
+
+  const flat = useMemo(() => {
+    const rows: Row[] = [];
+    const blockStarts: number[] = [];
+    const fileStarts: number[] = [];
+    for (const f of files) {
+      const d = details.get(f.path);
+      const fr = fileRows(f, d, d?.oldBlob ? blobs.get(d.oldBlob) : undefined, d?.newBlob ? blobs.get(d.newBlob) : undefined, {
+        context: 3,
+        fullContext: fullContext.has(f.path),
+        expandedGaps,
+        hideReviewed,
+        collapsed: collapsed.has(f.path),
+        forced: expandedForced.has(f.path),
+        threads,
+        composer,
+      });
+      fileStarts.push(rows.length);
+      for (const b of fr.blocks) blockStarts.push(rows.length + b);
+      for (const r of fr.rows) rows.push(r);
+    }
+    // change-set level threads go at the end of the overview panel, not here
+    const index = new Map<string, number>();
+    rows.forEach((r, i) => index.set(r.key, i));
+    return { rows, blockStarts, fileStarts, index };
+  }, [files, details, blobs, threads, composer, collapsed, fullContext, expandedGaps, expandedForced, hideReviewed]);
+
+  const fileByPath = useMemo(() => new Map(files.map((f) => [f.path, f])), [files]);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const virt = useVirtualizer({
+    count: flat.rows.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: (i) => estimateRow(flat.rows[i]),
+    getItemKey: (i) => flat.rows[i].key,
+    overscan: 30,
+  });
+
+  nav.rows = flat.rows;
+  nav.index = flat.index;
+  nav.blockStarts = flat.blockStarts;
+  nav.fileStarts = flat.fileStarts;
+  nav.scrollToIndex = (i, align = "auto") => virt.scrollToIndex(i, { align: align === "auto" ? "auto" : align });
+  const items = virt.getVirtualItems();
+  nav.visibleRange = () => {
+    const el = scrollRef.current;
+    if (!el || !items.length) return [0, 0];
+    const top = el.scrollTop;
+    const bottom = top + el.clientHeight;
+    const vis = items.filter((it) => it.end > top && it.start < bottom);
+    return vis.length ? [vis[0].index, vis[vis.length - 1].index] : [items[0].index, items[0].index];
+  };
+
+  // Lazy-load details for what's on (or about to be on) screen; highlight visible blobs.
+  const first = items[0]?.index ?? 0;
+  const last = items[items.length - 1]?.index ?? 0;
+  useEffect(() => {
+    const want = new Set<string>();
+    const hl = new Set<string>();
+    for (let i = first; i <= last; i++) {
+      const r = flat.rows[i];
+      if (!r) continue;
+      if (r.t === "placeholder") want.add(r.path);
+      if (r.t === "line" && r.path) hl.add(r.path);
+    }
+    // prefetch the next few files below the viewport
+    const lastPath = flat.rows[last]?.path;
+    const fi = files.findIndex((f) => f.path === lastPath);
+    for (let k = fi + 1; k < Math.min(files.length, fi + 6); k++) want.add(files[k].path);
+    if (want.size) ensureDetails([...want]);
+    const s = getState();
+    for (const p of hl) {
+      const d = s.details.get(p);
+      if (!d) continue;
+      if (d.newBlob && s.blobs.get(d.newBlob)) requestHighlight(d.newBlob, p, s.blobs.get(d.newBlob)!);
+      if (d.oldBlob && s.blobs.get(d.oldBlob)) requestHighlight(d.oldBlob, d.oldPath || p, s.blobs.get(d.oldBlob)!);
+    }
+  }, [first, last, flat, files]);
+
+  // "Seen" tracking: changed lines that stayed on screen for a while are recorded as seen (weaker than reviewed).
+  useEffect(() => {
+    if (compare !== null) return;
+    const t = setTimeout(() => {
+      if (document.visibilityState !== "visible") return;
+      const [a, b] = nav.visibleRange();
+      const s = getState();
+      const targets = new Map<string, MarkTarget>();
+      for (let i = a; i <= b; i++) {
+        const r = nav.rows[i];
+        if (!isLine(r) || r.kind === "ctx") continue;
+        const d = s.details.get(r.path);
+        const m = r.kind === "add" ? d?.add[r.n] : d?.del[r.o];
+        if (!m || m.s === "r" || m.seen) continue;
+        let t = targets.get(r.path);
+        if (!t) targets.set(r.path, (t = { path: r.path, head: [], base: [] }));
+        if (r.kind === "add") t.head.push(r.n);
+        else t.base.push(r.o);
+      }
+      if (targets.size) void markSeen([...targets.values()]);
+    }, 2500);
+    return () => clearTimeout(t);
+  }, [first, last, compare]);
+
+  // Scroll requests from elsewhere (e.g. links in agent answers).
+  const scrollTo = useStore((s) => s.scrollTo);
+  useEffect(() => {
+    if (!scrollTo) return;
+    const i = flat.index.get(scrollTo.key);
+    if (i !== undefined) virt.scrollToIndex(i, { align: scrollTo.align ?? "center" });
+  }, [scrollTo]);
+
+  const sel = useMemo(() => {
+    if (!cursor) return null;
+    const c = flat.index.get(cursor);
+    if (c === undefined) return null;
+    const a = anchor ? (flat.index.get(anchor) ?? c) : c;
+    return [Math.min(a, c), Math.max(a, c)] as const;
+  }, [cursor, anchor, flat]);
+
+  // Sticky header: the file that owns the first visible row.
+  const el = scrollRef.current;
+  const topIdx = el ? (items.find((it) => it.end > el.scrollTop + 1)?.index ?? first) : first;
+  const topRow = flat.rows[topIdx];
+  const stickyPath = topRow && topRow.t !== "file" ? topRow.path : null;
+  const stickyFile = stickyPath ? fileByPath.get(stickyPath) : undefined;
+
+  const onRowClick = (i: number, e: React.MouseEvent) => {
+    const r = flat.rows[i];
+    if (!r) return;
+    if ((e.target as HTMLElement).closest("button, a, textarea, input, .thread, .composer")) return;
+    if (r.t === "gap") {
+      setState({ expandedGaps: new Set(getState().expandedGaps).add(r.gapId) });
+      return;
+    }
+    if (r.t === "note" && r.action === "expand") {
+      setState({ expandedForced: new Set(getState().expandedForced).add(r.path) });
+      return;
+    }
+    if (r.t === "reviewedBlock") {
+      setState({ hideReviewed: false });
+      return;
+    }
+    if (r.t === "line" || r.t === "ghost") setCursor(i, { extend: e.shiftKey, scroll: false });
+  };
+
+  if (!files.length) {
+    return (
+      <div className="diff empty-state">
+        {filesLoading ? <div className="spinner big" /> : compare !== null ? <p>No differences between these revisions.</p> : <p>No changes between base and head.</p>}
+      </div>
+    );
+  }
+
+  return (
+    <div className={`diff ${wrap ? "wrap" : "nowrap"}`} ref={scrollRef} tabIndex={-1} data-hv={hv}>
+      {stickyFile && (
+        <div className="sticky-wrap">
+          <FileHeader f={stickyFile} d={details.get(stickyFile.path)} collapsed={false} cursor={false} sticky />
+        </div>
+      )}
+      <div style={{ height: virt.getTotalSize(), position: "relative" }}>
+        {items.map((it) => {
+          const r = flat.rows[it.index];
+          const isCursor = r.key === cursor;
+          const inSel = !!sel && it.index >= sel[0] && it.index <= sel[1] && (anchor !== null || (isLine(r) && false));
+          let content: React.ReactNode = null;
+          switch (r.t) {
+            case "file": {
+              const f = fileByPath.get(r.path)!;
+              content = <FileHeader f={f} d={details.get(r.path)} collapsed={collapsed.has(r.path)} cursor={isCursor} />;
+              break;
+            }
+            case "placeholder":
+              content = (
+                <div className="placeholder" style={{ height: r.est }}>
+                  <div className="shimmer" />
+                </div>
+              );
+              break;
+            case "note":
+              content = <div className={`note ${isCursor ? "cursor" : ""} ${r.action ? "clickable" : ""}`}>{r.text}{r.action === "expand" && <span className="muted"> — click or Enter to show</span>}</div>;
+              break;
+            case "gap":
+              content = <div className={`gap ${isCursor ? "cursor" : ""}`}>⋯ {r.count} unchanged line{r.count === 1 ? "" : "s"} (lines {r.from}–{r.to})</div>;
+              break;
+            case "reviewedBlock":
+              content = <div className={`gap reviewed ${isCursor ? "cursor" : ""}`}>✓ {r.count} reviewed line{r.count === 1 ? "" : "s"} hidden</div>;
+              break;
+            case "ghost":
+              content = (
+                <div className={`line ghost ${isCursor ? "cursor" : ""}`} title={`You reviewed this line at r${r.fromRev}; it has since been removed or rewritten`}>
+                  <span className="st st-ghost" />
+                  <span className="ln">{r.first ? `r${r.fromRev}` : ""}</span>
+                  <span className="ln" />
+                  <span className="add-comment" />
+                  <span className="sign">×</span>
+                  <span className="code">{r.text || "​"}</span>
+                  {r.first && <span className="badge ghost">removed since your review</span>}
+                </div>
+              );
+              break;
+            case "line": {
+              const d = details.get(r.path)!;
+              const blob = r.kind === "del" ? d.oldBlob : d.newBlob;
+              const lines = blob ? blobs.get(blob) : undefined;
+              const ln = r.kind === "del" ? r.o : r.n;
+              const tk = getTokens(blob)?.[ln - 1];
+              content = (
+                <LineRow
+                  row={r}
+                  d={d}
+                  text={lines?.[ln - 1] ?? ""}
+                  toks={tk ?? undefined}
+                  cursor={isCursor}
+                  selected={!!sel && anchor !== null && it.index >= sel[0] && it.index <= sel[1]}
+                />
+              );
+              break;
+            }
+            case "thread": {
+              const t = threads.find((x) => x.id === r.threadId);
+              content = t ? (
+                <div className={`thread-row ${isCursor ? "cursor" : ""}`}>
+                  <ThreadView thread={t} />
+                </div>
+              ) : null;
+              break;
+            }
+            case "composer":
+              content = composer ? (
+                <div className="thread-row">
+                  <Composer target={composer} initial={composer.initial} />
+                </div>
+              ) : null;
+              break;
+            case "end":
+              content = <div className="file-end" />;
+              break;
+          }
+          void inSel;
+          return (
+            <div
+              key={it.key}
+              data-index={it.index}
+              ref={virt.measureElement}
+              className="vrow"
+              style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${it.start}px)` }}
+              onMouseDown={(e) => {
+                if (e.shiftKey) e.preventDefault();
+              }}
+              onClick={(e) => onRowClick(it.index, e)}
+            >
+              {content}
+            </div>
+          );
+        })}
+      </div>
+      <SelectionBar />
+    </div>
+  );
+}
+
+/** Floating actions for a multi-line selection. */
+function SelectionBar() {
+  const anchor = useStore((s) => s.anchor);
+  const agent = useStore((s) => s.defaultAgent);
+  if (!anchor) return null;
+  return (
+    <div className="selbar" onClick={(e) => e.stopPropagation()}>
+      <span className="muted small">Selection:</span>
+      <button className="mini" onClick={() => void import("../commands").then((m) => m.markAndAdvance())}>
+        ✓ Reviewed <kbd>r</kbd>
+      </button>
+      <button className="mini" onClick={() => void import("../commands").then((m) => m.openComposer(false))}>
+        Comment <kbd>c</kbd>
+      </button>
+      <button className="mini" onClick={() => void import("../commands").then((m) => m.openComposer(true))}>
+        Ask @{agent} <kbd>a</kbd>
+      </button>
+      <button className="mini" onClick={() => setState({ palette: { open: true, mode: "explain", query: "" } })}>
+        Explain… <kbd>e</kbd>
+      </button>
+      <button className="mini ghost" onClick={() => setState({ anchor: null })}>
+        ✕
+      </button>
+    </div>
+  );
+}
+
+export { toggleReviewed };

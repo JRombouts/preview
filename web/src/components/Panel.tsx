@@ -1,0 +1,233 @@
+import { useState } from "react";
+import { explain, gotoRevision, savePref, setCompare, setDefaultAgent, setState, useStore } from "../store";
+import { Markdown } from "./Markdown";
+import { Composer, ThreadView, AgentChip } from "./Thread";
+import { gotoFile } from "../nav";
+import { formatKey } from "../commands";
+
+export function Panel() {
+  const panel = useStore((s) => s.panel);
+  if (!panel) return null;
+  return (
+    <aside className="panel">
+      <div className="tabs">
+        {(["overview", "threads", "activity"] as const).map((p) => (
+          <button
+            key={p}
+            className={`tab ${panel === p ? "on" : ""}`}
+            onClick={() => {
+              savePref("panel", p);
+              setState({ panel: p });
+            }}
+          >
+            {p === "overview" ? "Overview" : p === "threads" ? "Threads" : "Agents"}
+          </button>
+        ))}
+        <span className="spacer" />
+        <button className="mini ghost" title={`Close (${formatKey("i")})`} onClick={() => (savePref("panel", null), setState({ panel: null }))}>
+          ✕
+        </button>
+      </div>
+      <div className="panel-body">{panel === "overview" ? <Overview /> : panel === "threads" ? <Threads /> : <Activity />}</div>
+    </aside>
+  );
+}
+
+function Overview() {
+  const review = useStore((s) => s.review);
+  const revisions = useStore((s) => s.revisions);
+  const rev = useStore((s) => s.rev);
+  const compare = useStore((s) => s.compare);
+  const templates = useStore((s) => s.templates);
+  const agents = useStore((s) => s.agents);
+  const agent = useStore((s) => s.defaultAgent);
+  const threads = useStore((s) => s.threads);
+  const progress = useStore((s) => s.progress);
+  const moveBlocks = useStore((s) => s.moveBlocks);
+  const files = useStore((s) => s.files);
+  const [asking, setAsking] = useState(false);
+  if (!review) return null;
+  const csThreads = threads.filter((t) => !t.path);
+  const pct = progress.total ? Math.round((100 * progress.reviewed) / progress.total) : 100;
+  return (
+    <div className="overview">
+      <section>
+        <div className="muted small">
+          {review.source === "github" ? (
+            <a href={review.pr_url ?? "#"} target="_blank" rel="noreferrer">
+              {review.gh_slug}#{review.pr_number}
+            </a>
+          ) : (
+            review.repo_path
+          )}
+        </div>
+        <div className="kv small">
+          <span className="muted">base</span> <code>{review.base_ref.length === 40 ? review.base_ref.slice(0, 10) : review.base_ref}</code>
+          <span className="muted">head</span> <code>{review.head_ref === "WORKTREE" ? "working tree" : review.head_ref}</code>
+        </div>
+        <div className="bigprog">
+          <div className="bar">
+            <div className="fill" style={{ width: `${pct}%` }} />
+          </div>
+          <span className="small">
+            {progress.reviewed}/{progress.total} lines reviewed ({pct}%){progress.fresh ? ` · ${progress.fresh} new since your review` : ""}
+          </span>
+        </div>
+        <div className="small muted">
+          {files.length} files{moveBlocks ? ` · ${moveBlocks} moved blocks detected` : ""} · generated files excluded from progress
+        </div>
+      </section>
+
+      {review.description?.trim() && (
+        <section>
+          <h4>Description</h4>
+          <div className="desc">
+            <Markdown text={review.description} />
+          </div>
+        </section>
+      )}
+
+      <section>
+        <h4>
+          Understand this change
+          <span className="spacer" />
+          <select className="mini" value={agent} onChange={(e) => setDefaultAgent(e.target.value)} title="Default agent (Shift+A)">
+            {agents.map((a) => (
+              <option key={a.id} value={a.id} disabled={!a.available}>
+                @{a.id}
+                {a.available ? "" : " (n/a)"}
+              </option>
+            ))}
+          </select>
+        </h4>
+        <div className="tpl-grid">
+          {templates
+            .filter((t) => t.scopes.includes("changeset"))
+            .map((t) => (
+              <button key={t.id} className="tpl" title={t.hint} onClick={() => void explain(t.id, agent, { path: null, side: null, lineStart: null, lineEnd: null })}>
+                <b>{t.label}</b>
+                <span className="muted small">{t.hint}</span>
+              </button>
+            ))}
+        </div>
+        {asking ? (
+          <Composer target={{ path: null, side: null, lineStart: null, lineEnd: null }} initial={`@${agent} `} onCancel={() => setAsking(false)} />
+        ) : (
+          <button className="reply-btn" onClick={() => setAsking(true)}>
+            Ask or comment on the whole change set…
+          </button>
+        )}
+        <p className="muted small">
+          Tip: select lines and press <kbd>E</kbd> to explain just those, or <kbd>A</kbd> to ask an agent to change them.
+        </p>
+      </section>
+
+      {csThreads.length > 0 && (
+        <section>
+          <h4>Change-set threads</h4>
+          {[...csThreads].reverse().map((t) => (
+            <ThreadView key={t.id} thread={t} />
+          ))}
+        </section>
+      )}
+
+      <section>
+        <h4>Revisions</h4>
+        <div className="revs">
+          {[...revisions].reverse().map((r) => (
+            <div key={r.seq} className={`rev ${r.seq === rev ? "current" : ""} ${compare === r.seq ? "cmp" : ""}`}>
+              <button className="mini ghost" onClick={() => void gotoRevision(r.seq)} title="View this revision">
+                r{r.seq}
+              </button>
+              <span className="small ellipsis" title={r.cause}>
+                {r.cause}
+              </span>
+              <span className="spacer" />
+              <span className="small muted">
+                +{r.added} −{r.deleted}
+              </span>
+              {r.seq < rev && (
+                <button className="mini" title={`Interdiff r${r.seq} → r${rev}`} onClick={() => void setCompare(compare === r.seq ? null : r.seq)}>
+                  {compare === r.seq ? "✕ Δ" : "Δ"}
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function Threads() {
+  const threads = useStore((s) => s.threads);
+  const [show, setShow] = useState<"open" | "all">("open");
+  const list = threads.filter((t) => show === "all" || t.status === "open");
+  return (
+    <div>
+      <div className="row-flex">
+        <button className={`mini ${show === "open" ? "on" : ""}`} onClick={() => setShow("open")}>
+          Open ({threads.filter((t) => t.status === "open").length})
+        </button>
+        <button className={`mini ${show === "all" ? "on" : ""}`} onClick={() => setShow("all")}>
+          All ({threads.length})
+        </button>
+      </div>
+      {list.length === 0 && <p className="muted small">No threads. Press <kbd>C</kbd> on a line to comment, <kbd>A</kbd> to ask an agent.</p>}
+      {[...list].reverse().map((t) => (
+        <ThreadView key={t.id} thread={t} compact />
+      ))}
+    </div>
+  );
+}
+
+function Activity() {
+  const jobs = useStore((s) => s.jobs);
+  const agents = useStore((s) => s.agents);
+  const threads = useStore((s) => s.threads);
+  const list = [...jobs.values()].sort((a, b) => b.id - a.id);
+  return (
+    <div>
+      <div className="agents">
+        {agents.map((a) => (
+          <div key={a.id} className="small">
+            <AgentChip id={a.id} agents={agents} /> {a.label} <span className="muted">· {a.type}{a.model ? ` · ${a.model}` : ""}{a.available ? "" : " · not available"}</span>
+          </div>
+        ))}
+      </div>
+      {list.length === 0 && <p className="muted small">No agent runs yet.</p>}
+      {list.map((j) => {
+        const t = threads.find((x) => x.id === j.thread_id);
+        return (
+          <div key={j.id} className={`jobcard ${j.status}`}>
+            <div className="row-flex">
+              <AgentChip id={j.agent} agents={agents} />
+              <span className="small">{j.kind}</span>
+              <span className={`tag ${j.status}`}>{j.status}</span>
+              <span className="spacer" />
+              {t && (
+                <a className="small" onClick={() => (t.anchor ? gotoFile(t.anchor.path, t.anchor.line, t.anchor.side) : t.path ? gotoFile(t.path) : setState({ panel: "overview" }))}>
+                  {t.path ?? "change set"}
+                  {t.line_start ? `:${t.line_start}` : ""}
+                </a>
+              )}
+            </div>
+            {j.rev_after && (
+              <button className="mini" onClick={() => void gotoRevision(j.rev_after!, j.rev_before ?? null)}>
+                ✎ edit → r{j.rev_after} (view interdiff)
+              </button>
+            )}
+            {j.activity.length > 0 && (
+              <ul className="activity">
+                {j.activity.slice(-6).map((a, i) => (
+                  <li key={i}>{a}</li>
+                ))}
+              </ul>
+            )}
+            {j.error && <div className="err small">{j.error.slice(0, 300)}</div>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}

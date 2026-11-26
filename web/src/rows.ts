@@ -1,0 +1,254 @@
+// Flatten the change set into virtual rows. Built per file and memoised, so a change in one file only
+// rebuilds that file's rows even in a change set with tens of thousands of lines.
+
+import type { FileDetail, FileEntry, Hunk, Thread } from "./types";
+import type { ComposerTarget } from "./store";
+
+export type Row =
+  | { t: "file"; key: string; path: string }
+  | { t: "placeholder"; key: string; path: string; est: number }
+  | { t: "note"; key: string; path: string; text: string; action?: "expand" | "load"; }
+  | { t: "gap"; key: string; path: string; gapId: string; count: number; from: number; to: number; oldFrom: number }
+  | { t: "hunk"; key: string; path: string; block: number; text: string }
+  | { t: "line"; key: string; path: string; kind: "ctx" | "add" | "del"; o: number; n: number; block: number }
+  | { t: "ghost"; key: string; path: string; text: string; line: number; fromRev: number; first: boolean }
+  | { t: "reviewedBlock"; key: string; path: string; block: number; count: number }
+  | { t: "thread"; key: string; path: string | null; threadId: number }
+  | { t: "composer"; key: string; path: string }
+  | { t: "end"; key: string; path: string };
+
+export const LINE_H = 20;
+
+export function lineKey(path: string, kind: "ctx" | "add" | "del", o: number, n: number) {
+  return kind === "del" ? `${path}|d|${o}` : kind === "add" ? `${path}|a|${n}` : `${path}|c|${n}`;
+}
+
+function hunkOldFrom(h: Hunk) {
+  return h.oldCount === 0 ? h.oldStart + 1 : h.oldStart;
+}
+function hunkNewFrom(h: Hunk) {
+  return h.newCount === 0 ? h.newStart + 1 : h.newStart;
+}
+
+export interface FileRowOpts {
+  context: number;
+  fullContext: boolean;
+  expandedGaps: Set<string>;
+  hideReviewed: boolean;
+  collapsed: boolean;
+  forced: boolean;
+  threads: Thread[];
+  composer: ComposerTarget | null;
+}
+
+export interface FileRows {
+  rows: Row[];
+  /** index (within rows) of the first line of each change block */
+  blocks: number[];
+}
+
+const cache = new Map<string, { deps: unknown[]; out: FileRows }>();
+
+export function fileRows(
+  f: FileEntry,
+  d: FileDetail | undefined,
+  oldLines: string[] | undefined,
+  newLines: string[] | undefined,
+  o: FileRowOpts,
+): FileRows {
+  const deps = [d, oldLines, newLines, o.context, o.fullContext, o.expandedGaps, o.hideReviewed, o.collapsed, o.forced, o.threads, o.composer, f];
+  const hit = cache.get(f.path);
+  if (hit && hit.deps.length === deps.length && hit.deps.every((x, i) => x === deps[i])) return hit.out;
+  const out = build(f, d, oldLines, newLines, o);
+  cache.set(f.path, { deps, out });
+  return out;
+}
+
+function build(f: FileEntry, d: FileDetail | undefined, oldLines: string[] | undefined, newLines: string[] | undefined, o: FileRowOpts): FileRows {
+  const p = f.path;
+  const rows: Row[] = [{ t: "file", key: `${p}|file`, path: p }];
+  const blocks: number[] = [];
+  const fileThreads = o.threads.filter((t) => t.anchor?.path === p || (t.path === p && (!t.anchor || !t.line_start)));
+
+  const pushFileLevelThreads = () => {
+    for (const t of fileThreads) if (!t.anchor) rows.push({ t: "thread", key: `${p}|thread|${t.id}`, path: p, threadId: t.id });
+    if (o.composer && o.composer.path === p && !o.composer.lineStart) rows.push({ t: "composer", key: `${p}|composer`, path: p });
+  };
+
+  if (o.collapsed || (o.hideReviewed && f.total > 0 && f.reviewed === f.total && !d?.ghosts.length)) {
+    pushFileLevelThreads();
+    return { rows, blocks };
+  }
+  if (f.binary) {
+    rows.push({ t: "note", key: `${p}|note`, path: p, text: "Binary file" });
+    pushFileLevelThreads();
+    return { rows, blocks };
+  }
+  if ((f.generated || f.large) && !o.forced) {
+    rows.push({
+      t: "note",
+      key: `${p}|note`,
+      path: p,
+      text: `${f.generated ? "Generated file" : "Large diff"} (+${f.added} −${f.deleted}) — collapsed`,
+      action: "expand",
+    });
+    pushFileLevelThreads();
+    return { rows, blocks };
+  }
+  if (!d || (d.oldBlob && !oldLines) || (d.newBlob && !newLines)) {
+    rows.push({ t: "placeholder", key: `${p}|ph`, path: p, est: Math.min(4000, (f.added + f.deleted + 8) * LINE_H) });
+    return { rows, blocks };
+  }
+  const OL = oldLines ?? [];
+  const NL = newLines ?? [];
+  pushFileLevelThreads();
+  if (!d.hunks.length && !d.ghosts.length) {
+    rows.push({
+      t: "note",
+      key: `${p}|note`,
+      path: p,
+      text: d.compare ? `No changes between ${d.oldLabel} and ${d.newLabel}` : f.wsOnly ? "Only whitespace changes (hidden)" : f.status === "R" ? "Renamed without changes" : "No content changes",
+    });
+    rows.push({ t: "end", key: `${p}|end`, path: p });
+    return { rows, blocks };
+  }
+
+  // Threads anchored on specific lines.
+  const threadsAt = new Map<string, Thread[]>();
+  for (const t of fileThreads) {
+    if (!t.anchor) continue;
+    const k = t.anchor.side === "base" ? `d|${t.anchor.line}` : `n|${t.anchor.line}`;
+    let a = threadsAt.get(k);
+    if (!a) threadsAt.set(k, (a = []));
+    a.push(t);
+  }
+  const composerKey = o.composer && o.composer.path === p && o.composer.lineEnd ? (o.composer.side === "base" ? `d|${o.composer.lineEnd}` : `n|${o.composer.lineEnd}`) : null;
+  const ghostsAfter = new Map<number, FileDetail["ghosts"]>();
+  for (const g of d.ghosts) {
+    let a = ghostsAfter.get(g.after);
+    if (!a) ghostsAfter.set(g.after, (a = []));
+    a.push(g);
+  }
+
+  // Which hunks are fully reviewed (for the "unreviewed only" focus mode)?
+  const hunks = d.hunks;
+  const reviewedHunk = hunks.map((h) => {
+    if (!o.hideReviewed) return false;
+    const of = hunkOldFrom(h);
+    const nf = hunkNewFrom(h);
+    for (let i = 0; i < h.oldCount; i++) if (d.del[of + i]?.s !== "r") return false;
+    for (let i = 0; i < h.newCount; i++) if (d.add[nf + i]?.s !== "r") return false;
+    return true;
+  });
+
+  // Visible context windows (new-side line numbers) around hunks, ghosts and anchored threads.
+  const C = o.context;
+  const visible: [number, number][] = [];
+  hunks.forEach((h, i) => {
+    if (reviewedHunk[i]) return;
+    const nf = hunkNewFrom(h);
+    visible.push([nf - C, nf + h.newCount - 1 + C]);
+  });
+  for (const g of d.ghosts) visible.push([g.after - C + 1, g.after + C]);
+  for (const t of fileThreads) if (t.anchor && t.anchor.side === "head") visible.push([t.anchor.line - 1, t.anchor.line + 1]);
+  if (composerKey?.startsWith("n|")) visible.push([o.composer!.lineEnd! - 1, o.composer!.lineEnd! + 1]);
+  const isVisible = (n: number) => {
+    if (o.fullContext) return true;
+    for (const [a, b] of visible) if (n >= a && n <= b) return true;
+    return false;
+  };
+
+  const after = (k: string) => {
+    for (const t of threadsAt.get(k) ?? []) rows.push({ t: "thread", key: `${p}|thread|${t.id}`, path: p, threadId: t.id });
+    if (composerKey === k) rows.push({ t: "composer", key: `${p}|composer`, path: p });
+  };
+  const emitGhosts = (n: number) => {
+    for (const g of ghostsAfter.get(n) ?? [])
+      g.lines.forEach((l, i) =>
+        rows.push({ t: "ghost", key: `${p}|g|${g.after}|${l.line}`, path: p, text: l.text, line: l.line, fromRev: g.fromRev, first: i === 0 }),
+      );
+  };
+
+  let gapCounter = 0;
+  const emitContext = (nFrom: number, nTo: number, oFrom: number) => {
+    // context lines [nFrom, nTo] (new side) with old numbers starting at oFrom; collapse invisible runs
+    let n = nFrom;
+    while (n <= nTo) {
+      if (isVisible(n)) {
+        const oo = oFrom + (n - nFrom);
+        rows.push({ t: "line", key: lineKey(p, "ctx", oo, n), path: p, kind: "ctx", o: oo, n, block: -1 });
+        after(`n|${n}`);
+        emitGhosts(n);
+        n++;
+        continue;
+      }
+      let e = n;
+      while (e + 1 <= nTo && !isVisible(e + 1)) e++;
+      const gapId = `${p}|gap|${n}`;
+      gapCounter++;
+      if (o.expandedGaps.has(gapId)) {
+        for (let k = n; k <= e; k++) {
+          const oo = oFrom + (k - nFrom);
+          rows.push({ t: "line", key: lineKey(p, "ctx", oo, k), path: p, kind: "ctx", o: oo, n: k, block: -1 });
+          after(`n|${k}`);
+          emitGhosts(k);
+        }
+      } else {
+        rows.push({ t: "gap", key: gapId, path: p, gapId, count: e - n + 1, from: n, to: e, oldFrom: oFrom + (n - nFrom) });
+      }
+      n = e + 1;
+    }
+  };
+
+  emitGhosts(0);
+  let n = 1;
+  let ol = 1;
+  hunks.forEach((h, bi) => {
+    const of = hunkOldFrom(h);
+    const nf = hunkNewFrom(h);
+    emitContext(n, nf - 1, ol);
+    if (reviewedHunk[bi]) {
+      rows.push({ t: "reviewedBlock", key: `${p}|rb|${bi}`, path: p, block: bi, count: h.oldCount + h.newCount });
+    } else {
+      blocks.push(rows.length);
+      for (let i = 0; i < h.oldCount; i++) {
+        const oo = of + i;
+        rows.push({ t: "line", key: lineKey(p, "del", oo, 0), path: p, kind: "del", o: oo, n: 0, block: bi });
+        after(`d|${oo}`);
+      }
+      for (let i = 0; i < h.newCount; i++) {
+        const nn = nf + i;
+        rows.push({ t: "line", key: lineKey(p, "add", 0, nn), path: p, kind: "add", o: 0, n: nn, block: bi });
+        after(`n|${nn}`);
+        emitGhosts(nn);
+      }
+    }
+    n = nf + h.newCount;
+    ol = of + h.oldCount;
+  });
+  emitContext(n, NL.length, ol);
+  void OL;
+  rows.push({ t: "end", key: `${p}|end`, path: p });
+  return { rows, blocks };
+}
+
+export function estimateRow(r: Row): number {
+  switch (r.t) {
+    case "file":
+      return 38;
+    case "placeholder":
+      return r.est;
+    case "thread":
+      return 140;
+    case "composer":
+      return 150;
+    case "end":
+      return 14;
+    case "note":
+    case "gap":
+    case "reviewedBlock":
+      return 26;
+    default:
+      return LINE_H;
+  }
+}

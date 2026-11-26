@@ -63,7 +63,7 @@ interface BatchReq {
 class CatFile {
   private proc: ReturnType<typeof spawn> | null = null;
   private queue: BatchReq[] = [];
-  private buf = Buffer.alloc(0);
+  private buf: Buffer = Buffer.alloc(0);
 
   constructor(private cwd: string) {}
 

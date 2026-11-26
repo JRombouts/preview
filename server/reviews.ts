@@ -628,7 +628,7 @@ export function addComment(threadId: number, author: string, body: string, jobId
 export interface ThreadDTO extends ThreadRow {
   comments: CommentRow[];
   /** where the thread sits in the requested revision; null when outdated */
-  anchor: { path: string; side: "head" | "base"; line: number; lineStart: number } | null;
+  anchor: { path: string; side: "head" | "base"; line: number; lineStart: number; approx?: boolean } | null;
   outdated: boolean;
   jobs: { id: number; agent: string; status: string }[];
 }
@@ -671,8 +671,16 @@ export async function threadsFor(review: ReviewRow, seq: number | null): Promise
           if (map[i] === t.line_start) start = i;
         }
         if (end) anchor = { path: p, side: (t.side as "head" | "base") ?? "head", line: end, lineStart: start || end };
+        else {
+          // The line itself changed (often: an agent did what the comment asked). Keep the thread next to the
+          // code that replaced it: the first line after the last surviving line above the original anchor.
+          let prev = 0;
+          for (let i = 1; i < map.length; i++) if (map[i] && map[i] < t.line_end) prev = i;
+          const line = Math.min(prev + 1, map.length - 1);
+          if (line >= 1) anchor = { path: p, side: (t.side as "head" | "base") ?? "head", line, lineStart: line, approx: true };
+        }
       }
-      outdated = !anchor;
+      outdated = !anchor || !!anchor.approx;
     }
     out.push({ ...t, comments: byThread.get(t.id) ?? [], anchor, outdated, jobs: jobs.filter((j) => j.thread_id === t.id) });
   }

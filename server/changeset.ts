@@ -178,7 +178,9 @@ function findLoose(patches: Map<string, { oldBlob: string; newBlob: string; hunk
   return undefined;
 }
 
-/** Directory-first, then name: matches how people read a tree. */
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+/** Directory-first, then natural name order (file2 < file10): matches how people read a tree. */
 export function comparePaths(a: string, b: string): number {
   const as = a.split("/");
   const bs = b.split("/");
@@ -188,7 +190,7 @@ export function comparePaths(a: string, b: string): number {
     const bDir = i < bs.length - 1;
     if (as[i] !== bs[i]) {
       if (aDir !== bDir) return aDir ? -1 : 1;
-      return as[i] < bs[i] ? -1 : 1;
+      return collator.compare(as[i], bs[i]);
     }
   }
   return as.length - bs.length;

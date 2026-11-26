@@ -1,0 +1,75 @@
+import type { Agent, FileDetail, FileEntry, Job, Review, Revision, Template, Thread } from "./types";
+
+async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method,
+    headers: { "x-review": "1", ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) {
+    let msg = `${res.status} ${res.statusText}`;
+    try {
+      msg = (await res.json()).error ?? msg;
+    } catch {
+      /* not json */
+    }
+    throw new Error(msg);
+  }
+  return res.json();
+}
+
+const qs = (o: Record<string, unknown>) =>
+  Object.entries(o)
+    .filter(([, v]) => v !== null && v !== undefined && v !== false)
+    .map(([k, v]) => `${k}=${encodeURIComponent(String(v === true ? 1 : v))}`)
+    .join("&");
+
+export const api = {
+  reviews: () => req<Review[]>("GET", "/api/reviews"),
+  createReview: (b: { repoPath?: string; base?: string; head?: string; pr?: string; title?: string }) => req<Review>("POST", "/api/reviews", b),
+  archiveReview: (id: number) => req("DELETE", `/api/reviews/${id}`),
+  review: (id: number) => req<{ review: Review; revisions: Revision[] }>("GET", `/api/reviews/${id}`),
+  refresh: (id: number, github = false) => req<{ seq: number; created: boolean }>("POST", `/api/reviews/${id}/refresh`, { github }),
+  files: (id: number, o: { rev: number; ws: boolean; compare: number | null }) =>
+    req<{ revision: Revision; files: FileEntry[]; moveBlocks: number; dropped: { path: string }[]; progress: { total: number; reviewed: number; fresh: number } }>(
+      "GET",
+      `/api/reviews/${id}/files?${qs(o)}`,
+    ),
+  details: (id: number, o: { rev: number; ws: boolean; compare: number | null; paths: string[] }) => req<FileDetail[]>("POST", `/api/reviews/${id}/details`, o),
+  marks: (
+    id: number,
+    o: { rev: number; ws: boolean; marks: { path: string; side: "head" | "base"; ranges?: [number, number][]; all?: boolean; kind?: "reviewed" | "seen"; value: boolean }[] },
+  ) => req<{ progress: Record<string, { total: number; reviewed: number; fresh: number; seen: number }> }>("POST", `/api/reviews/${id}/marks`, o),
+  threads: (id: number, rev: number) => req<Thread[]>("GET", `/api/reviews/${id}/threads?rev=${rev}`),
+  createThread: (
+    id: number,
+    b: { rev: number; path?: string | null; side?: "head" | "base" | null; lineStart?: number | null; lineEnd?: number | null; body: string; mode?: string },
+  ) => req<{ thread: Thread; jobs: number[] }>("POST", `/api/reviews/${id}/threads`, b),
+  reply: (tid: number, body: string, mode?: string) => req<{ jobs: number[] }>("POST", `/api/threads/${tid}/comments`, { body, mode }),
+  setThread: (tid: number, status: "open" | "resolved") => req("PATCH", `/api/threads/${tid}`, { status }),
+  deleteThread: (tid: number) => req("DELETE", `/api/threads/${tid}`),
+  explain: (
+    id: number,
+    b: { rev: number; template: string; agent: string; path?: string | null; side?: "head" | "base" | null; lineStart?: number | null; lineEnd?: number | null; question?: string },
+  ) => req<{ thread: Thread; jobs: number[] }>("POST", `/api/reviews/${id}/explain`, b),
+  agents: () => req<Agent[]>("GET", "/api/agents"),
+  templates: () => req<Template[]>("GET", "/api/templates"),
+  jobs: (id: number) => req<Job[]>("GET", `/api/reviews/${id}/jobs`),
+  cancelJob: (jid: number) => req("POST", `/api/jobs/${jid}/cancel`),
+};
+
+const blobCache = new Map<string, Promise<string[]>>();
+export function fetchBlob(reviewId: number, sha: string): Promise<string[]> {
+  let p = blobCache.get(sha);
+  if (!p) {
+    p = fetch(`/api/reviews/${reviewId}/blob/${sha}`).then(async (r) => {
+      if (!r.ok) return [];
+      const t = await r.text();
+      const ls = t.split("\n");
+      if (ls[ls.length - 1] === "") ls.pop();
+      return ls;
+    });
+    blobCache.set(sha, p);
+  }
+  return p;
+}

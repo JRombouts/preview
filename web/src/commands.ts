@@ -1,0 +1,484 @@
+// Every action is a command: it has an id, a title, optional keybindings, and shows up in the command palette.
+// The keyboard handler and the palette are both driven from this single registry.
+
+import {
+  getState,
+  gotoRevision,
+  markFile,
+  refreshNow,
+  savePref,
+  setCompare,
+  setState,
+  setWs,
+  toast,
+  toggleReviewed,
+} from "./store";
+import { actionTarget, activateRow, currentFile, gotoFile, moveCursor, nav, nextBlock, nextFile, nextUnreviewed, setCursor } from "./nav";
+
+export interface Command {
+  id: string;
+  title: string;
+  section: "Navigate" | "Review" | "Comment & ask" | "View" | "Revisions" | "General";
+  keys?: string[];
+  /** hidden from the palette (e.g. raw arrow keys) */
+  hidden?: boolean;
+  /** works even while typing in an input */
+  global?: boolean;
+  run: () => void | Promise<unknown>;
+  when?: () => boolean;
+}
+
+const inReview = () => getState().reviewId !== null;
+
+function toggleSet(key: "collapsed" | "fullContext" | "expandedForced", path: string) {
+  const s = getState();
+  const set = new Set(s[key]);
+  if (set.has(path)) set.delete(path);
+  else set.add(path);
+  setState({ [key]: set } as never);
+}
+
+export async function markAndAdvance() {
+  const { mark, endIndex } = actionTarget();
+  if (!mark) {
+    const f = currentFile();
+    if (f && nav.rows[nav.index.get(getState().cursor ?? "") ?? -1]?.t === "file") await markFile(f);
+    return;
+  }
+  const value = await toggleReviewed([mark]);
+  setState({ anchor: null });
+  if (value) {
+    if (endIndex >= 0) setCursor(Math.min(endIndex, nav.rows.length - 1), { scroll: false });
+    nextUnreviewed(1);
+  }
+}
+
+export function openComposer(prefillAgent = false) {
+  const { comment } = actionTarget();
+  const s = getState();
+  let target = comment;
+  if (!target) {
+    const f = currentFile();
+    target = f ? { path: f, side: null, lineStart: null, lineEnd: null } : { path: null, side: null, lineStart: null, lineEnd: null };
+  }
+  setState({ composer: { ...target, initial: prefillAgent ? `@${s.defaultAgent} ` : "" }, anchor: null });
+}
+
+export const commands: Command[] = [
+  // ---- Navigate
+  { id: "down", title: "Cursor down", section: "Navigate", keys: ["ArrowDown"], hidden: true, run: () => moveCursor(1), when: inReview },
+  { id: "up", title: "Cursor up", section: "Navigate", keys: ["ArrowUp"], hidden: true, run: () => moveCursor(-1), when: inReview },
+  { id: "sel-down", title: "Extend selection down", section: "Navigate", keys: ["Shift+ArrowDown", "Shift+J"], run: () => moveCursor(1, true), when: inReview },
+  { id: "sel-up", title: "Extend selection up", section: "Navigate", keys: ["Shift+ArrowUp", "Shift+K"], run: () => moveCursor(-1, true), when: inReview },
+  { id: "page-down", title: "Page down", section: "Navigate", keys: ["PageDown", "Ctrl+d"], hidden: true, run: () => moveCursor(20), when: inReview },
+  { id: "page-up", title: "Page up", section: "Navigate", keys: ["PageUp", "Ctrl+u"], hidden: true, run: () => moveCursor(-20), when: inReview },
+  { id: "activate", title: "Expand hidden lines / collapsed file under cursor", section: "Navigate", keys: ["Enter"], run: activateRow, when: inReview },
+  { id: "next-block", title: "Next change", section: "Navigate", keys: ["j"], run: () => nextBlock(1), when: inReview },
+  { id: "prev-block", title: "Previous change", section: "Navigate", keys: ["k"], run: () => nextBlock(-1), when: inReview },
+  { id: "next-file", title: "Next file", section: "Navigate", keys: ["n", "]"], run: () => nextFile(1), when: inReview },
+  { id: "prev-file", title: "Previous file", section: "Navigate", keys: ["p", "["], run: () => nextFile(-1), when: inReview },
+  {
+    id: "next-unreviewed",
+    title: "Next unreviewed change",
+    section: "Navigate",
+    keys: ["u"],
+    run: () => {
+      if (!nextUnreviewed(1)) toast("Everything is reviewed 🎉", "ok");
+    },
+    when: inReview,
+  },
+  { id: "prev-unreviewed", title: "Previous unreviewed change", section: "Navigate", keys: ["Shift+U"], run: () => nextUnreviewed(-1), when: inReview },
+  { id: "top", title: "Go to top", section: "Navigate", keys: ["g g", "Home"], run: () => setCursor(0, { align: "start" }), when: inReview },
+  { id: "bottom", title: "Go to bottom", section: "Navigate", keys: ["Shift+G", "End"], run: () => setCursor(nav.rows.length - 1), when: inReview },
+  {
+    id: "goto-file",
+    title: "Go to file…",
+    section: "Navigate",
+    keys: ["t", "Mod+p"],
+    global: true,
+    run: () => setState({ palette: { open: true, mode: "files", query: "" } }),
+    when: inReview,
+  },
+  {
+    id: "next-thread",
+    title: "Next comment thread",
+    section: "Navigate",
+    keys: ["Shift+N"],
+    run: () => jumpThread(1),
+    when: inReview,
+  },
+  {
+    id: "prev-thread",
+    title: "Previous comment thread",
+    section: "Navigate",
+    keys: ["Shift+P"],
+    run: () => jumpThread(-1),
+    when: inReview,
+  },
+
+  // ---- Review
+  { id: "mark", title: "Mark change / selection reviewed (toggle) and advance", section: "Review", keys: ["r", "Space"], run: markAndAdvance, when: inReview },
+  {
+    id: "mark-file",
+    title: "Mark file reviewed (toggle)",
+    section: "Review",
+    keys: ["Shift+R"],
+    run: async () => {
+      const f = currentFile();
+      if (!f) return;
+      const v = await markFile(f);
+      if (v) nextFile(1);
+    },
+    when: inReview,
+  },
+  {
+    id: "focus-unreviewed",
+    title: "Toggle: show only what still needs review",
+    section: "Review",
+    keys: ["h"],
+    run: () => {
+      const v = !getState().hideReviewed;
+      setState({ hideReviewed: v });
+      toast(v ? "Showing only unreviewed & new changes" : "Showing all changes");
+    },
+    when: inReview,
+  },
+
+  // ---- Comment & ask
+  { id: "comment", title: "Comment on line / selection", section: "Comment & ask", keys: ["c"], run: () => openComposer(false), when: inReview },
+  { id: "ask", title: "Ask the default agent about line / selection", section: "Comment & ask", keys: ["a", "@"], run: () => openComposer(true), when: inReview },
+  {
+    id: "explain",
+    title: "Explain / diagram / benchmark selection…",
+    section: "Comment & ask",
+    keys: ["e"],
+    run: () => setState({ palette: { open: true, mode: "explain", query: "" } }),
+    when: inReview,
+  },
+  {
+    id: "explain-changeset",
+    title: "Explain the whole change set…",
+    section: "Comment & ask",
+    keys: ["Shift+E"],
+    run: () => {
+      setState({ cursor: null, anchor: null, palette: { open: true, mode: "explain", query: "" } });
+    },
+    when: inReview,
+  },
+  {
+    id: "agent",
+    title: "Choose default agent…",
+    section: "Comment & ask",
+    keys: ["Shift+A"],
+    run: () => setState({ palette: { open: true, mode: "agent", query: "" } }),
+    when: inReview,
+  },
+  {
+    id: "copy-ref",
+    title: "Copy path:line reference",
+    section: "Comment & ask",
+    keys: ["y"],
+    run: async () => {
+      const { comment } = actionTarget();
+      if (!comment?.path) return;
+      const ref = comment.lineStart ? `${comment.path}:${comment.lineStart}${comment.lineEnd !== comment.lineStart ? "-" + comment.lineEnd : ""}` : comment.path;
+      await navigator.clipboard?.writeText(ref).catch(() => {});
+      toast(`Copied ${ref}`);
+    },
+    when: inReview,
+  },
+  {
+    id: "open-editor",
+    title: "Open in editor (VS Code)",
+    section: "Comment & ask",
+    keys: ["o"],
+    run: () => {
+      const { comment } = actionTarget();
+      const s = getState();
+      if (!comment?.path || !s.review) return;
+      window.open(`vscode://file/${s.review.workdir}/${comment.path}:${comment.lineStart ?? 1}`, "_self");
+    },
+    when: inReview,
+  },
+
+  // ---- View
+  { id: "ws", title: "Toggle: hide whitespace-only changes", section: "View", keys: ["w"], run: () => setWs(!getState().ws), when: inReview },
+  {
+    id: "collapse",
+    title: "Collapse / expand file",
+    section: "View",
+    keys: ["x"],
+    run: () => {
+      const f = currentFile();
+      if (f) {
+        toggleSet("collapsed", f);
+        const i = nav.index.get(`${f}|file`);
+        if (i !== undefined) setCursor(i, { align: "start" });
+      }
+    },
+    when: inReview,
+  },
+  {
+    id: "full-context",
+    title: "Toggle full file context",
+    section: "View",
+    keys: ["Shift+X"],
+    run: () => {
+      const f = currentFile();
+      if (f) toggleSet("fullContext", f);
+    },
+    when: inReview,
+  },
+  {
+    id: "wrap",
+    title: "Toggle line wrapping",
+    section: "View",
+    keys: ["Alt+z"],
+    run: () => {
+      const v = !getState().wrap;
+      savePref("wrap", v);
+      setState({ wrap: v });
+    },
+    when: inReview,
+  },
+  {
+    id: "sidebar",
+    title: "Toggle file tree",
+    section: "View",
+    keys: ["b"],
+    run: () => {
+      const v = !getState().sidebar;
+      savePref("sidebar", v);
+      setState({ sidebar: v });
+    },
+    when: inReview,
+  },
+  {
+    id: "panel",
+    title: "Toggle overview panel",
+    section: "View",
+    keys: ["i"],
+    run: () => {
+      const v = getState().panel ? null : "overview";
+      savePref("panel", v);
+      setState({ panel: v });
+    },
+    when: inReview,
+  },
+  {
+    id: "panel-threads",
+    title: "Show all comment threads",
+    section: "View",
+    keys: ["Shift+T"],
+    run: () => {
+      savePref("panel", "threads");
+      setState({ panel: "threads" });
+    },
+    when: inReview,
+  },
+  {
+    id: "panel-activity",
+    title: "Show agent activity",
+    section: "View",
+    keys: ["Shift+L"],
+    run: () => setState({ panel: "activity" }),
+    when: inReview,
+  },
+  {
+    id: "theme",
+    title: "Toggle light / dark theme",
+    section: "View",
+    run: () => {
+      const root = document.documentElement;
+      const cur = root.dataset.theme ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      const next = cur === "dark" ? "light" : "dark";
+      root.dataset.theme = next;
+      savePref("theme", next);
+    },
+  },
+
+  // ---- Revisions
+  {
+    id: "latest",
+    title: "Load latest revision",
+    section: "Revisions",
+    keys: ["."],
+    run: () => {
+      const s = getState();
+      const last = s.revisions[s.revisions.length - 1];
+      if (last && last.seq !== s.rev) void gotoRevision(last.seq);
+    },
+    when: inReview,
+  },
+  {
+    id: "compare",
+    title: "Compare revisions (interdiff)…",
+    section: "Revisions",
+    keys: ["v"],
+    run: () => setState({ palette: { open: true, mode: "compare", query: "" } }),
+    when: inReview,
+  },
+  {
+    id: "compare-prev",
+    title: "Show what changed in the last revision",
+    section: "Revisions",
+    keys: ["Shift+V"],
+    run: () => {
+      const s = getState();
+      if (s.compare !== null) return setCompare(null);
+      if (s.rev > 1) return setCompare(s.rev - 1);
+      toast("There is only one revision");
+    },
+    when: inReview,
+  },
+  {
+    id: "compare-base",
+    title: "Back to full diff against base",
+    section: "Revisions",
+    run: () => setCompare(null),
+    when: () => inReview() && getState().compare !== null,
+  },
+  { id: "refresh", title: "Snapshot working tree now", section: "Revisions", keys: ["Shift+S"], run: () => refreshNow(false), when: inReview },
+  {
+    id: "sync-github",
+    title: "Sync pull request from GitHub",
+    section: "Revisions",
+    run: () => refreshNow(true),
+    when: () => getState().review?.source === "github",
+  },
+
+  // ---- General
+  {
+    id: "palette",
+    title: "Command palette",
+    section: "General",
+    keys: ["Mod+k"],
+    global: true,
+    run: () => setState((s) => ({ palette: { open: !s.palette.open, mode: "all", query: "" } })),
+  },
+  { id: "help", title: "Keyboard shortcuts", section: "General", keys: ["?"], run: () => setState((s) => ({ help: !s.help })) },
+  {
+    id: "escape",
+    title: "Close / clear selection",
+    section: "General",
+    keys: ["Escape"],
+    hidden: true,
+    global: true,
+    run: () => {
+      const s = getState();
+      if (s.palette.open) setState({ palette: { ...s.palette, open: false } });
+      else if (s.help) setState({ help: false });
+      else if (s.composer) setState({ composer: null });
+      else if (s.anchor) setState({ anchor: null });
+      else (document.activeElement as HTMLElement | null)?.blur?.();
+    },
+  },
+  {
+    id: "home",
+    title: "All reviews",
+    section: "General",
+    keys: ["g h"],
+    run: () => {
+      location.hash = "#/";
+    },
+  },
+];
+
+function jumpThread(dir: 1 | -1) {
+  const s = getState();
+  const cur = s.cursor ? (nav.index.get(s.cursor) ?? 0) : nav.visibleRange()[0];
+  const idx = nav.rows.map((r, i) => (r.t === "thread" ? i : -1)).filter((i) => i >= 0);
+  const target = dir > 0 ? idx.find((i) => i > cur) : [...idx].reverse().find((i) => i < cur);
+  if (target !== undefined) setCursor(target, { align: "center" });
+  else {
+    const open = s.threads.filter((t) => t.status === "open" && t.anchor);
+    if (open.length) gotoFile(open[0].anchor!.path, open[0].anchor!.line, open[0].anchor!.side);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Key handling
+
+const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+
+export function formatKey(k: string): string {
+  return k
+    .split(" ")
+    .map((chord) =>
+      chord
+        .split("+")
+        .map((p) =>
+          p === "Mod" ? (isMac ? "⌘" : "Ctrl") : p === "Shift" ? "⇧" : p === "Alt" ? (isMac ? "⌥" : "Alt") : p === "Ctrl" ? (isMac ? "⌃" : "Ctrl") : p === "ArrowDown" ? "↓" : p === "ArrowUp" ? "↑" : p === "Escape" ? "Esc" : p.length === 1 ? p.toUpperCase() : p,
+        )
+        .join(isMac ? "" : "+"),
+    )
+    .join(" then ");
+}
+
+function eventChord(e: KeyboardEvent): string {
+  const parts: string[] = [];
+  const mod = isMac ? e.metaKey : e.ctrlKey;
+  if (mod) parts.push("Mod");
+  if (e.ctrlKey && isMac) parts.push("Ctrl");
+  if (!isMac && e.ctrlKey && !mod) parts.push("Ctrl");
+  if (e.altKey) parts.push("Alt");
+  let key = e.key;
+  if (key === " ") key = "Space";
+  if (e.altKey && e.code.startsWith("Key")) key = e.code.slice(3).toLowerCase();
+  const printable = key.length === 1;
+  if (e.shiftKey && (!printable || /[a-zA-Z]/.test(key))) parts.push("Shift");
+  if (printable && /[a-zA-Z]/.test(key)) key = e.shiftKey ? key.toUpperCase() : key.toLowerCase();
+  parts.push(key);
+  return parts.join("+");
+}
+
+function normalizeBinding(b: string): string {
+  // "Shift+R" → matches chord "Shift+R"; "Ctrl+d" on mac stays Ctrl
+  return b
+    .split(" ")
+    .map((c) => {
+      const ps = c.split("+");
+      const k = ps.pop()!;
+      const shift = ps.includes("Shift");
+      const key = k.length === 1 && /[a-zA-Z]/.test(k) ? (shift ? k.toUpperCase() : k.toLowerCase()) : k;
+      const mods = ps.map((m) => (m === "Ctrl" && !isMac ? "Ctrl" : m));
+      return [...mods, key].join("+");
+    })
+    .join(" ");
+}
+
+const bindings = new Map<string, Command>();
+for (const c of commands) for (const k of c.keys ?? []) bindings.set(normalizeBinding(k), c);
+
+let pending: string | null = null;
+let pendingTimer: number | null = null;
+
+export function handleKey(e: KeyboardEvent) {
+  if (e.isComposing) return;
+  const chord = eventChord(e);
+  const target = e.target as HTMLElement | null;
+  const typing = !!target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
+  const seq = pending ? `${pending} ${chord}` : chord;
+  let cmd = bindings.get(seq);
+  if (!cmd && pending) cmd = bindings.get(chord);
+  if (pending) {
+    pending = null;
+    if (pendingTimer) clearTimeout(pendingTimer);
+  }
+  if (!cmd) {
+    // start of a sequence?
+    if (!typing && [...bindings.keys()].some((k) => k.startsWith(chord + " "))) {
+      pending = chord;
+      pendingTimer = window.setTimeout(() => (pending = null), 900);
+      e.preventDefault();
+    }
+    return;
+  }
+  if (typing && !cmd.global) return;
+  // While typing, only modifier chords (and Escape) may trigger commands.
+  if (typing && !/^(Mod|Ctrl|Alt)\+/.test(chord) && chord !== "Escape") return;
+  if (getState().palette.open && cmd.id !== "palette" && cmd.id !== "escape" && cmd.id !== "goto-file") return;
+  if (cmd.when && !cmd.when()) return;
+  e.preventDefault();
+  void cmd.run();
+}

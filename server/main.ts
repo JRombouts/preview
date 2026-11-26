@@ -33,6 +33,6 @@ export function startServer(port = DEFAULT_PORT, host = "127.0.0.1") {
   return server;
 }
 
-if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith("server/main.ts")) {
+if (process.argv[1]?.endsWith("server/main.ts")) {
   startServer();
 }

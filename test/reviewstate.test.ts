@@ -218,6 +218,7 @@ test("comment threads re-anchor when code is inserted above, and become outdated
   const a2 = ts.find((t) => t.id === t2.id)!;
   assert.equal(a1.anchor?.line, 18);
   assert.equal(a2.outdated, true);
+  assert.equal(a2.anchor?.line, 23, "outdated thread stays next to the rewritten line");
 });
 
 after(async () => {
