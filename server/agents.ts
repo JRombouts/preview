@@ -105,7 +105,8 @@ export function getAgent(id: string): AgentConfig | undefined {
 /** @mentions of known agents in a comment body. */
 export function mentionedAgents(body: string): AgentConfig[] {
   const ids = new Set<string>();
-  for (const m of body.matchAll(/(^|[^\w`])@([A-Za-z][\w.-]*)/g)) ids.add(m[2].toLowerCase());
+  // ids may contain dots/dashes, but not trailing ones ("ask @claude." mentions "claude")
+  for (const m of body.matchAll(/(^|[^\w`])@([A-Za-z][\w-]*(?:\.[\w-]+)*)/g)) ids.add(m[2].toLowerCase());
   return loadAgents().filter((a) => ids.has(a.id.toLowerCase()));
 }
 
@@ -196,6 +197,8 @@ function summarizeToolUse(name: string, input: Record<string, unknown>): string 
   }
 }
 
+const READ_ONLY_BASH = ["git log", "git show", "git diff", "git blame", "git grep", "git ls-files", "git status", "ls", "wc", "head", "tail", "cat", "rg", "grep"];
+
 async function runClaude(req: RunRequest): Promise<RunResult> {
   const a = req.agent;
   const session = req.session || randomUUID();
@@ -204,8 +207,20 @@ async function runClaude(req: RunRequest): Promise<RunResult> {
   else args.push("--session-id", session);
   if (a.model) args.push("--model", a.model);
   if (req.mode === "edit") args.push("--permission-mode", "acceptEdits");
-  else if (req.mode === "read") args.push("--permission-mode", "dontAsk");
-  else args.push("--permission-mode", "acceptEdits", "--allowedTools", "Bash");
+  else if (req.mode === "read") {
+    // Read-only: no editing tools at all, and Bash limited to read-only inspection commands. `dontAsk` denies
+    // anything else instead of prompting. (A post-job snapshot still records any change, as a safety net.)
+    args.push(
+      "--permission-mode",
+      "dontAsk",
+      "--tools",
+      "Read,Grep,Glob,Bash",
+      "--disallowedTools",
+      "Edit,Write,NotebookEdit,MultiEdit",
+      "--allowedTools",
+      READ_ONLY_BASH.map((c) => `Bash(${c}:*)`).join(","),
+    );
+  } else args.push("--permission-mode", "acceptEdits", "--allowedTools", "Bash");
   if (req.scratchDir) args.push("--add-dir", req.scratchDir);
   args.push(...(a.args ?? []));
 

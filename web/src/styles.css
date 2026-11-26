@@ -1251,3 +1251,13 @@ pre.mermaid-error {
     grid-template-columns: 1fr;
   }
 }
+
+.dropped {
+  padding: 8px 12px;
+  background: var(--ghost-bg);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}

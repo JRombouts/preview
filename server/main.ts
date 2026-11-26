@@ -6,6 +6,7 @@ import { hasSubscribers } from "./events.ts";
 import { isWorkdirBusy } from "./jobs.ts";
 import { getReview, listReviews, snapshot } from "./reviews.ts";
 import { getDb } from "./db.ts";
+import { gitFor } from "./git.ts";
 
 export const DEFAULT_PORT = Number(process.env.REVIEW_PORT || 4317);
 
@@ -18,13 +19,24 @@ export function startServer(port = DEFAULT_PORT, host = "127.0.0.1") {
   // Watch workdirs of reviews someone is looking at; new edits (human or agent) become new revisions.
   const POLL_MS = Number(process.env.REVIEW_POLL_MS || 3000);
   let polling = false;
+  const lastSeen = new Map<number, string | null>();
   setInterval(async () => {
     if (polling) return;
     polling = true;
     try {
       for (const r of listReviews()) {
         if (!hasSubscribers(r.id) || isWorkdirBusy(r.workdir)) continue;
-        await snapshot(getReview(r.id), "working tree changed").catch(() => {});
+        // Only record a revision once the working tree has been stable for one poll interval, so an editor or an
+        // interactive agent saving many files in a burst produces one revision instead of dozens.
+        try {
+          const tree = r.head_ref === "WORKTREE" ? (await gitFor(r.workdir).worktreeTree()).tree : null;
+          const prev = lastSeen.get(r.id);
+          lastSeen.set(r.id, tree);
+          if (tree !== null && prev !== tree) continue;
+          await snapshot(getReview(r.id), "working tree changed");
+        } catch {
+          /* repo temporarily unavailable */
+        }
       }
     } finally {
       polling = false;

@@ -131,7 +131,7 @@ export function deletedLines(hunks: Hunk[]): Set<number> {
   return s;
 }
 
-const pairCache = new LRU<string, Hunk[]>(5000);
+const pairCache = new LRU<string, Hunk[]>(50000);
 
 /**
  * Zero-context hunks between two blobs (either may be null = file absent). Cached: blobs are immutable.
@@ -176,4 +176,29 @@ export async function mapNewToOld(git: Git, a: string | null, b: string | null):
   }
   if (!a) return new Int32Array(nb + 1);
   return newToOldMap(await blobHunks(git, a, b), nb);
+}
+
+const primed = new LRU<string, Promise<void>>(512);
+
+/**
+ * Compute hunks for every blob pair that differs between two trees with ONE git process and seed the pair
+ * cache. Carrying marks across a revision where an agent rewrote 1,000 files then costs one diff-tree instead
+ * of 1,000 `git diff` spawns.
+ */
+export function primeTreePairs(git: Git, treeA: string, treeB: string): Promise<void> {
+  if (treeA === treeB) return Promise.resolve();
+  const key = `${git.dir}|${treeA}..${treeB}`;
+  let p = primed.get(key);
+  if (!p) {
+    p = (async () => {
+      const out = await git.run(["diff-tree", "-r", "-p", "-U0", "-M", "--full-index", "--histogram", "--no-color", "--no-ext-diff", treeA, treeB], { allowFail: true });
+      for (const pf of parsePatch(out).values()) {
+        if (/^0+$/.test(pf.oldBlob) || /^0+$/.test(pf.newBlob) || pf.binary) continue;
+        const k = `${git.dir}|${pf.oldBlob}|${pf.newBlob}|0`;
+        if (!pairCache.get(k)) pairCache.set(k, pf.hunks);
+      }
+    })();
+    primed.set(key, p);
+  }
+  return p;
 }

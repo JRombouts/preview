@@ -47,7 +47,7 @@ export interface ChangeSet {
   headTree: string;
   files: FileChange[];
   byPath: Map<string, FileChange>;
-  /** moved lines: path -> line -> ref (added side), and deleted side */
+  /** moved lines, keyed by the file's (new) path: line -> ref. Added side uses new line numbers, deleted side old ones. */
   movedAdded: Map<string, Map<number, MovedRef>>;
   movedDeleted: Map<string, Map<number, MovedRef>>;
   moveBlocks: number;

@@ -121,8 +121,25 @@ lists reflowed across lines.
   File contents are fetched once per *blob SHA* with immutable HTTP caching, so new revisions re-download only
   changed files. Syntax highlighting runs in a Web Worker (Shiki, JS regex engine), visible files first;
   tokens are colour-indexed into a palette of generated CSS classes (light and dark).
-* Measured headless on that change set: first diff line in 171 ms; scrolling at a median of 16.6 ms per frame
-  (p95 22 ms) through a 2.2-million-pixel document; 97 MB JS heap.
+* Line maps for carrying marks across revisions are computed in bulk: one `diff-tree` per (marked revision, current
+  revision) pair seeds the blob-pair cache, instead of one `git diff` per file.
+* Measured on the synthetic 1,619-file / 49k-line change set (headless Chromium, `test`-style scratch repo):
+
+  | Scenario | Result |
+  |---|---|
+  | No marks: first diff line visible | 171 ms |
+  | Scrolling (240 frames × 250 px through a 2.2M px document) | median 16.6 ms/frame, p95 22 ms |
+  | DOM rows at any time | ~75–110 |
+  | JS heap | ~100 MB |
+  | 1,200 files marked reviewed, then an agent rewrites 1,000 of them: new revision | 0.79 s |
+  | …file list with full review state (cold / warm) | 0.55 s / 0.44 s |
+  | …first diff line visible | 0.85 s; scrolling unchanged (median 16.8 ms) |
+  | Mark one hunk (round-trip) | ~4 ms |
+  | 25 file details | ~20 ms |
+
+  Known cost: every request rebuilds the review state from *all* marks (including automatic "seen" marks), and
+  bulk-marking 1,200 files in one call takes ~2.3 s (checkpoint evaluation per file). Both are fine at this scale,
+  but a materialised per-revision state table is the next step if reviews grow much larger.
 
 ### Agents
 
@@ -131,8 +148,16 @@ Two complementary integration styles, both on the user's existing subscriptions:
 1. **Push: headless CLI per request.** `claude -p --output-format stream-json` and `codex exec --json` are spawned in
    the review workdir. These use whatever auth the CLIs have: a Claude Code / ChatGPT subscription via OAuth, or an
    API key. No API keys are needed in this tool.
-   * Comment threads run in **edit** mode (`acceptEdits` / `workspace-write`). Explanations run in **read** mode
-     (`dontAsk` / `read-only`). Benchmarks run in **exec** mode with a scratch directory.
+   * Comment threads run in **edit** mode (`acceptEdits` / `workspace-write`).
+   * Explanations run in **read** mode. Claude gets only `Read, Grep, Glob, Bash` (`--tools`), edit tools are
+     explicitly denied, Bash is limited to read-only inspection commands, and `dontAsk` refuses anything else.
+     Codex runs in its `read-only` sandbox. Verified: an Explain whose question demanded a deletion refused, and
+     the tree was unchanged.
+   * Benchmarks run in **exec** mode with a scratch directory. Claude gets `acceptEdits` plus *unrestricted Bash*
+     in the review workdir and is told to work only in the scratch directory; this is a trust decision (see the
+     roadmap for sandboxing).
+   * Every job, including read-only ones, snapshots afterwards. An agent can therefore never change files unnoticed:
+     any change becomes a labelled revision.
    * Follow-ups in a thread resume the agent's session (`--resume` / `codex exec resume`), so the agent keeps its
      context.
    * Live activity (tool calls, commands) streams to the thread over SSE; jobs can be cancelled.

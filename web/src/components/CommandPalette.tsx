@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { commands, formatKey } from "../commands";
 import { explain, getState, gotoRevision, setCompare, setDefaultAgent, setState, useStore } from "../store";
 import { actionTarget, gotoFile } from "../nav";
@@ -47,11 +47,12 @@ export function CommandPalette() {
   const [sel, setSel] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  // Focus synchronously on open so keys typed right after the shortcut (fast typists) are not lost.
+  useLayoutEffect(() => {
     if (palette.open) {
       setQ(palette.query);
       setSel(0);
-      setTimeout(() => input.current?.focus(), 0);
+      input.current?.focus();
     }
   }, [palette.open, palette.mode]);
 
@@ -187,6 +188,7 @@ export function CommandPalette() {
       <div className="palette" onMouseDown={(e) => e.stopPropagation()}>
         <input
           ref={input}
+          autoFocus
           value={q}
           placeholder={placeholder}
           onChange={(e) => {

@@ -425,6 +425,10 @@ export async function toggleReviewed(targets: MarkTarget[], force?: boolean): Pr
 export async function markFile(path: string, value?: boolean) {
   const s = state;
   if (!s.reviewId) return;
+  if (s.compare !== null) {
+    toast("Switch back to the base diff to mark files as reviewed (compare views are read-only)", "info");
+    return;
+  }
   const f = s.files.find((x) => x.path === path);
   const v = value ?? !(f && f.total > 0 && f.reviewed === f.total);
   lastLocalMark = Date.now();

@@ -65,6 +65,14 @@ function Overview() {
           <span className="muted">base</span> <code>{review.base_ref.length === 40 ? review.base_ref.slice(0, 10) : review.base_ref}</code>
           <span className="muted">head</span> <code>{review.head_ref === "WORKTREE" ? "working tree" : review.head_ref}</code>
         </div>
+        {compare !== null ? (
+          <div className="bigprog">
+            <span className="small">
+              Interdiff r{compare} → r{rev}: {files.length} file{files.length === 1 ? "" : "s"} changed.{" "}
+              <a onClick={() => void setCompare(null)}>Back to the full change</a>
+            </span>
+          </div>
+        ) : (
         <div className="bigprog">
           <div className="bar">
             <div className="fill" style={{ width: `${pct}%` }} />
@@ -73,6 +81,7 @@ function Overview() {
             {progress.reviewed}/{progress.total} lines reviewed ({pct}%){progress.fresh ? ` · ${progress.fresh} new since your review` : ""}
           </span>
         </div>
+        )}
         <div className="small muted">
           {files.length} files{moveBlocks ? ` · ${moveBlocks} moved blocks detected` : ""} · generated files excluded from progress
         </div>

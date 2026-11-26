@@ -196,7 +196,9 @@ async function runJob(id: number, mode: AgentMode) {
     if (ctrl.signal.aborted) return;
     exec("update jobs set status = 'running' where id = ?", id);
     emitJob(id);
-    const before = await snapshot(review, "before agent");
+    // Read-only jobs run in parallel with editing ones: never snapshot someone else's half-finished edit.
+    const busy = () => mode === "read" && isWorkdirBusy(review.workdir);
+    const before = busy() ? { revision: revision(review.id, null), created: false } : await snapshot(review, "before agent");
     exec("update jobs set rev_before = ? where id = ?", before.revision.seq, id);
     const thread = getThread(job.thread_id!);
     const sessions = JSON.parse(thread.agent_sessions || "{}") as Record<string, string>;
@@ -220,9 +222,10 @@ async function runJob(id: number, mode: AgentMode) {
         sessions[agent.id] = res.session;
         exec("update threads set agent_sessions = ? where id = ?", JSON.stringify(sessions), thread.id);
       }
+      // Snapshot after every job — including read-only ones, so an agent can never change files unnoticed.
       let after: number | null = null;
-      if (mode !== "read") {
-        const s = await snapshot(review, `@${agent.id} (job ${id})`);
+      if (!busy()) {
+        const s = await snapshot(review, mode === "read" ? `⚠ @${agent.id} changed files during read-only job ${id}` : `@${agent.id} (job ${id})`);
         if (s.created) after = s.revision.seq;
       }
       flush();
@@ -233,7 +236,7 @@ async function runJob(id: number, mode: AgentMode) {
     } catch (e) {
       flush();
       // Even a failed/cancelled agent may have edited files: capture them.
-      if (mode !== "read") {
+      if (!busy()) {
         const s = await snapshot(review, `@${agent.id} (job ${id}, ${ctrl.signal.aborted ? "cancelled" : "failed"})`).catch(() => null);
         if (s?.created) exec("update jobs set rev_after = ? where id = ?", s.revision.seq, id);
       }

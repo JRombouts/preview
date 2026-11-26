@@ -16,7 +16,7 @@
 //   up as "changed since review".
 
 import { Git, splitLines } from "./git.ts";
-import { Hunk, addedLines, blobHunks, deletedLines, hunkNewFrom, hunkOldFrom, mapNewToOld } from "./diff.ts";
+import { Hunk, addedLines, blobHunks, deletedLines, hunkNewFrom, hunkOldFrom, mapNewToOld, primeTreePairs } from "./diff.ts";
 import { ChangeSet, FileChange, computeChangeSet, renamesBetween } from "./changeset.ts";
 
 export interface RevisionRow {
@@ -298,4 +298,17 @@ export function summarize(s: FileReviewState): FileSummary {
       if (v.seen && !v.reviewed) out.seen++;
     }
   return out;
+}
+
+/** Seed line-map caches for every revision that holds marks or checkpoints, relative to `rev` (bulk, one git call each). */
+export async function primeForRevision(ctx: StateCtx, rev: RevisionRow): Promise<void> {
+  const seqs = new Set<number>(ctx.marks.map((m) => m.rev_seq));
+  for (const cps of ctx.checkpoints.values()) for (const c of cps) seqs.add(c);
+  const jobs: Promise<void>[] = [];
+  for (const s of seqs) {
+    const k = ctx.bySeq.get(s);
+    if (!k || k.seq === rev.seq) continue;
+    jobs.push(primeTreePairs(ctx.git, k.head_tree, rev.head_tree), primeTreePairs(ctx.git, k.base_tree, rev.base_tree));
+  }
+  await Promise.all(jobs);
 }

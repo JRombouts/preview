@@ -17,6 +17,7 @@ import {
   interdiffHunks,
   makeCtx,
   pathAt,
+  primeForRevision,
   summarize,
   toRanges,
 } from "./reviewstate.ts";
@@ -294,6 +295,7 @@ export async function fileList(review: ReviewRow, seq: number | null, opts: { ws
     tcount.set(t.path, c);
   }
   const anyMarks = ctx.marks.length > 0 || ctx.checkpoints.size > 0;
+  if (anyMarks) await primeForRevision(ctx, rev);
   let csA: ChangeSet | null = null;
   let revA: RevisionRow | null = null;
   if (opts.compare) {
@@ -315,7 +317,7 @@ export async function fileList(review: ReviewRow, seq: number | null, opts: { ws
         added: addedLines(hunks).size,
         deleted: deletedLines(hunks).size,
         wsOnly: f.wsOnlyAdded + f.wsOnlyDeleted,
-        moved: (cs.movedAdded.get(f.path)?.size ?? 0) + (cs.movedDeleted.get(f.oldPath)?.size ?? 0),
+        moved: (cs.movedAdded.get(f.path)?.size ?? 0) + (cs.movedDeleted.get(f.path)?.size ?? 0),
         total: 0,
         reviewed: 0,
         fresh: 0,
@@ -350,7 +352,9 @@ export async function fileList(review: ReviewRow, seq: number | null, opts: { ws
     }
   }
 
-  return { revision: rev, files: entries, moveBlocks: cs.moveBlocks, dropped };
+  // In an interdiff, only files that actually changed between the two revisions are interesting.
+  const files = csA ? entries.filter((e) => (e.interAdded ?? 0) + (e.interDeleted ?? 0) > 0) : entries;
+  return { revision: rev, files, moveBlocks: cs.moveBlocks, dropped };
 }
 
 export interface LineMetaDTO {
@@ -394,6 +398,7 @@ export async function fileDetails(review: ReviewRow, seq: number | null, paths: 
     csA = await changeSetFor(review, revA);
   }
 
+  if (ctx.marks.length) await primeForRevision(ctx, rev);
   const out: FileDetailDTO[] = [];
   for (const p of paths) {
     const f = cs.byPath.get(p);
@@ -419,7 +424,7 @@ export async function fileDetails(review: ReviewRow, seq: number | null, paths: 
     const wsAdd = addedLines(f.wsHunks);
     const wsDel = deletedLines(f.wsHunks);
     const mvA = cs.movedAdded.get(f.path);
-    const mvD = cs.movedDeleted.get(f.oldPath);
+    const mvD = cs.movedDeleted.get(f.path);
 
     for (const l of addedLines(hunks)) {
       const m: LineMetaDTO = {};

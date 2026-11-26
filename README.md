@@ -86,6 +86,16 @@ Configure agents in `~/.local/share/review/config.json` (or `$REVIEW_CONFIG`):
 OpenAI-compatible agents answer questions (they get the relevant diff in the prompt) and propose changes as diff
 blocks; they do not edit files.
 
+What agents may do, per request type:
+
+| Request | Claude (`claude -p`) | Codex (`codex exec`) |
+|---|---|---|
+| Comment / reply (default) | `acceptEdits`: may edit files in the workdir (never commits) | `workspace-write` sandbox |
+| Comment with "agents may edit files" unticked, Explain / Diagram / Tour / Risks / Tests | read-only: `Read, Grep, Glob` plus read-only `git` / `ls` / `cat` style Bash, edits denied | `read-only` sandbox |
+| Benchmark | `acceptEdits` **plus unrestricted Bash** in the workdir; told to use a scratch dir | `workspace-write` + scratch dir |
+
+Whatever happens, every job ends with a snapshot, so any file change shows up as a new, labelled revision.
+
 ### MCP: let your interactive agent session pick up review comments
 
 ```bash

@@ -355,7 +355,8 @@ export function DiffView() {
     if (r.t === "line" || r.t === "ghost") setCursor(i, { extend: e.shiftKey, scroll: false });
   };
 
-  if (!files.length) {
+  const dropped = useStore((s) => s.dropped);
+  if (!files.length && !(compare !== null && dropped.length)) {
     return (
       <div className="diff empty-state">
         {filesLoading ? <div className="spinner big" /> : compare !== null ? <p>No differences between these revisions.</p> : <p>No changes between base and head.</p>}
@@ -368,6 +369,14 @@ export function DiffView() {
       {stickyFile && (
         <div className="sticky-wrap">
           <FileHeader f={stickyFile} d={details.get(stickyFile.path)} collapsed={false} cursor={false} sticky />
+        </div>
+      )}
+      {compare !== null && dropped.length > 0 && (
+        <div className="dropped">
+          <b>No longer part of the change</b> (reverted to base since r{compare}):{" "}
+          {dropped.map((d) => (
+            <code key={d.path}>{d.path}</code>
+          ))}
         </div>
       )}
       <div style={{ height: virt.getTotalSize(), position: "relative" }}>
