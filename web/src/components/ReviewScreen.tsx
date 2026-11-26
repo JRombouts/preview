@@ -1,8 +1,9 @@
 import { useEffect } from "react";
-import { gotoRevision, openReview, setCompare, setState, setWs, useStore } from "../store";
+import { getState, gotoRevision, openReview, setCompare, setState, setWs, useStore } from "../store";
 import { DiffView } from "./DiffView";
 import { FileTree } from "./FileTree";
 import { Panel } from "./Panel";
+import { Resizer, clampWidth } from "./Resizer";
 import { formatKey } from "../commands";
 
 export function ReviewScreen({ id }: { id: number }) {
@@ -12,6 +13,20 @@ export function ReviewScreen({ id }: { id: number }) {
   const review = useStore((s) => s.review);
   const error = useStore((s) => s.error);
   const sidebar = useStore((s) => s.sidebar);
+  const panel = useStore((s) => s.panel);
+  // Keep stored widths valid when the window shrinks (the diff always keeps a usable width).
+  useEffect(() => {
+    const fit = () => {
+      // Sequentially, so the second clamp sees the first one's result (panel gives way first).
+      const pw = clampWidth("panelWidth", getState().panelWidth);
+      if (pw !== getState().panelWidth) setState({ panelWidth: pw });
+      const sw = clampWidth("sidebarWidth", getState().sidebarWidth);
+      if (sw !== getState().sidebarWidth) setState({ sidebarWidth: sw });
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, []);
   if (error) return <div className="center"><p className="err">{error}</p><a href="#/">← all reviews</a></div>;
   if (!review) return <div className="center"><div className="spinner big" /></div>;
   return (
@@ -20,7 +35,9 @@ export function ReviewScreen({ id }: { id: number }) {
       <NewRevisionBanner />
       <div className="main">
         {sidebar && <FileTree />}
+        {sidebar && <Resizer which="sidebar" />}
         <DiffView />
+        {panel && <Resizer which="panel" />}
         <Panel />
       </div>
     </div>

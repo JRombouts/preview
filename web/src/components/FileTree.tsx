@@ -70,6 +70,7 @@ export function FileTree() {
   const cursor = useStore((s) => s.cursor);
   const progress = useStore((s) => s.progress);
   const compare = useStore((s) => s.compare);
+  const width = useStore((s) => s.sidebarWidth);
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const [filter, setFilter] = useState("");
   const [onlyTodo, setOnlyTodo] = useState(false);
@@ -89,7 +90,7 @@ export function FileTree() {
   const done = files.filter((f) => f.total > 0 && f.reviewed === f.total).length;
 
   return (
-    <aside className="sidebar">
+    <aside className="sidebar" style={{ width: width }}>
       <div className="side-head">
         <input className="filter" placeholder="Filter files…" value={filter} onChange={(e) => setFilter(e.target.value)} onKeyDown={(e) => e.key === "Escape" && (e.currentTarget.blur(), setFilter(""))} />
         <label className="small muted" title="Hide files you have fully reviewed">

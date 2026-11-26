@@ -7,9 +7,10 @@ import { formatKey } from "../commands";
 
 export function Panel() {
   const panel = useStore((s) => s.panel);
+  const width = useStore((s) => s.panelWidth);
   if (!panel) return null;
   return (
-    <aside className="panel">
+    <aside className="panel" style={{ width }}>
       <div className="tabs">
         {(["overview", "threads", "activity"] as const).map((p) => (
           <button

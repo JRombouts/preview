@@ -13,6 +13,7 @@ import {
   toast,
   toggleReviewed,
 } from "./store";
+import { DEFAULT_WIDTHS } from "./components/Resizer";
 import { actionTarget, activateRow, currentFile, gotoFile, moveCursor, nav, nextBlock, nextFile, nextUnreviewed, setCursor } from "./nav";
 
 export interface Command {
@@ -282,6 +283,16 @@ export const commands: Command[] = [
     section: "View",
     keys: ["Shift+L"],
     run: () => setState({ panel: "activity" }),
+    when: inReview,
+  },
+  {
+    id: "reset-panels",
+    title: "Reset panel sizes",
+    section: "View",
+    run: () => {
+      for (const [k, v] of Object.entries(DEFAULT_WIDTHS)) savePref(k, v);
+      setState({ ...DEFAULT_WIDTHS });
+    },
     when: inReview,
   },
   {

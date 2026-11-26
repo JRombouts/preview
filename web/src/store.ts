@@ -47,6 +47,8 @@ export interface State {
   composer: ComposerTarget | null;
   newRevision: number | null;
   sidebar: boolean;
+  sidebarWidth: number;
+  panelWidth: number;
   panel: "overview" | "threads" | "activity" | null;
   palette: { open: boolean; mode: "all" | "files" | "explain" | "compare" | "agent"; query: string };
   help: boolean;
@@ -85,6 +87,8 @@ const initial: State = {
   composer: null,
   newRevision: null,
   sidebar: loadPref("sidebar", true),
+  sidebarWidth: loadPref("sidebarWidth", 290),
+  panelWidth: loadPref("panelWidth", 400),
   panel: loadPref<State["panel"]>("panel", "overview"),
   palette: { open: false, mode: "all", query: "" },
   help: false,
@@ -146,7 +150,7 @@ let events: EventSource | null = null;
 export async function openReview(id: number) {
   const token = ++loadToken;
   events?.close();
-  setState({ ...initial, ws: state.ws, sidebar: state.sidebar, panel: state.panel, wrap: state.wrap, defaultAgent: state.defaultAgent, reviewId: id });
+  setState({ ...initial, ws: state.ws, sidebar: state.sidebar, sidebarWidth: state.sidebarWidth, panelWidth: state.panelWidth, panel: state.panel, wrap: state.wrap, defaultAgent: state.defaultAgent, reviewId: id });
   try {
     const [{ review, revisions }, agents, templates] = await Promise.all([api.review(id), api.agents(), api.templates()]);
     if (token !== loadToken) return;
