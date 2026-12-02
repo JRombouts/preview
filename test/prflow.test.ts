@@ -10,9 +10,9 @@ import os from "node:os";
 import path from "node:path";
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), "review-prflow-test-"));
-process.env.REVIEW_DATA_DIR = path.join(tmp, "data");
-process.env.REVIEW_DB = path.join(tmp, "test.db");
-process.env.REVIEW_CLAUDE_PROJECTS = path.join(tmp, "claude-projects");
+process.env.PREVIEW_DATA_DIR = path.join(tmp, "data");
+process.env.PREVIEW_DB = path.join(tmp, "test.db");
+process.env.PREVIEW_CLAUDE_PROJECTS = path.join(tmp, "claude-projects");
 
 let R: typeof import("../server/reviews.ts");
 let DB: typeof import("../server/db.ts");
@@ -23,7 +23,7 @@ before(async () => {
 });
 
 after(async () => {
-  delete process.env.REVIEW_GH;
+  delete process.env.PREVIEW_GH;
   (await import("../server/git.ts")).closeAllGit();
 });
 
@@ -66,7 +66,7 @@ else { process.stderr.write("not available in tests: gh " + a.join(" ")); proces
 `,
     { mode: 0o755 },
   );
-  process.env.REVIEW_GH = fake;
+  process.env.PREVIEW_GH = fake;
   // the review's own clone talks to "GitHub" through the bare repository; blob-less, as the tool clones PRs
   sh(bare, "config", "uploadpack.allowFilter", "true");
   sh(tmp, "clone", "-q", "--no-checkout", "--filter=blob:none", `file://${bare}`, clone);
@@ -177,7 +177,7 @@ else { process.stderr.write("not available in tests: gh " + a.join(" ")); proces
 `,
     { mode: 0o755 },
   );
-  process.env.REVIEW_GH = fake;
+  process.env.PREVIEW_GH = fake;
 
   // stage 1: a local review of the working tree, nothing pushed, a change not committed yet
   let review = await R.createReview({ repoPath: dev, base: "main" });
@@ -260,7 +260,7 @@ const a = process.argv.slice(2);
 if (a[0] === "pr" && a[1] === "view") process.stdout.write(readFileSync(${JSON.stringify(prFile)}, "utf8"));
 else process.exit(1);
 `, { mode: 0o755 });
-  process.env.REVIEW_GH = fake;
+  process.env.PREVIEW_GH = fake;
   sh(bare, "config", "uploadpack.allowFilter", "true");
   sh(tmp, "clone", "-q", "--no-checkout", "--filter=blob:none", `file://${bare}`, clone);
   sh(clone, "remote", "set-url", "origin", "https://github.com/o/r3.git");

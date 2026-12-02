@@ -1,4 +1,4 @@
-# review
+# preview
 
 A local web app for reviewing (mostly agent-written) change sets. It is optimised for one thing: human
 understanding of what changed, and of what changed **since you last looked**.
@@ -34,28 +34,28 @@ Requires Node ≥ 22.13 and git. Optional: Claude Code and/or Codex (agents in t
 and the GitHub CLI `gh`, signed in, for pull requests.
 
 ```bash
-git clone <this repository> review && cd review
+git clone https://github.com/JRombouts/preview.git && cd preview
 npm install               # also builds the web UI
-npm link                  # puts `review` on your PATH
-review setup              # connects Claude Code and Codex: MCP server + prompt hook, for all your sessions
-review serve              # http://localhost:4317 (keep it running)
+npm link                  # puts `preview` on your PATH
+preview setup             # connects Claude Code and Codex: MCP server + prompt hook, for all your sessions
+preview serve             # http://localhost:4317 (keep it running)
 ```
 
-`review setup` sets up whichever of Claude Code and Codex is installed. It is safe to run again, `--dry-run` shows what
+`preview setup` sets up whichever of Claude Code and Codex is installed. It is safe to run again, `--dry-run` shows what
 it would change, and `--uninstall` removes it. Codex runs a new hook only once you trust it: run `/hooks` in Codex
 once. Sessions that were already running need a restart (in Claude Code, `/mcp` and reconnect).
 
 Then, in a repository:
 
 ```bash
-review .                  # review the working tree of the current repo vs its default branch
-review . --base main      # explicit base
-review . --head feature   # a branch instead of the working tree
-review --pr https://github.com/owner/repo/pull/123    # a GitHub PR (cloned under the data dir if needed)
-review --pr 123 .         # a PR of the repo in .
+preview .                 # review the working tree of the current repo vs its default branch
+preview . --base main     # explicit base
+preview . --head feature  # a branch instead of the working tree
+preview --pr https://github.com/owner/repo/pull/123    # a GitHub PR (cloned under the data dir if needed)
+preview --pr 123 .        # a PR of the repo in .
 ```
 
-Without `npm link`: `node bin/review.js .` Any other MCP client: a stdio server that runs `node bin/review.js mcp`.
+Without `npm link`: `node bin/preview.js .` Any other MCP client: a stdio server that runs `node bin/preview.js mcp`.
 
 Development: `npm run dev` runs the API (port 4317) plus Vite with hot reload (port 5173).
 Tests: `npm test`. Typecheck: `npm run typecheck`.
@@ -100,13 +100,13 @@ left, in order:
 Only you resolve threads. The session can't, and when it writes in a resolved thread (a correction, say) the thread
 opens again. A colleague resolving their comment on GitHub doesn't close a thread whose answer you haven't checked.
 
-**From your first edit to the merge, one review.** Review the branch locally while it's being written (`review` on
+**From your first edit to the merge, one review.** Review the branch locally while it's being written (`preview` on
 its checkout or worktree). When you push and open a pull request, the review picks it up by itself (at the end of
 your session's turn, or `g p`): marks, threads and history carry on, and GitHub's comments come in. For a review that
-started from a PR (`review --pr`), the developer's local branch is found through the session that works on it, and
+started from a PR (`preview --pr`), the developer's local branch is found through the session that works on it, and
 its unpushed commits are what you review; the PR head only says what's on GitHub. Nothing goes to GitHub until you
 say so: the session commits but doesn't push until you ask, and replies go to GitHub only when you post them. While
-the review is open, the PR's state and new comments are checked every 2 minutes (`REVIEW_GH_POLL_MS`).
+the review is open, the PR's state and new comments are checked every 2 minutes (`PREVIEW_GH_POLL_MS`).
 
 Informational threads can be resolved in one click.
 
@@ -137,7 +137,7 @@ whatever those CLIs are logged in with (your Claude Code / ChatGPT subscription,
 made when a comment asks for them (untick "agents may edit files" to forbid it); they are never committed, and they
 appear as a new revision.
 
-Configure agents in `~/.local/share/review/config.json` (or `$REVIEW_CONFIG`):
+Configure agents in `~/.local/share/preview/config.json` (or `$PREVIEW_CONFIG`):
 
 ```json
 {
@@ -165,12 +165,12 @@ Whatever happens, every job ends with a snapshot, so any file change shows up as
 
 ### MCP: let your interactive agent session pick up review comments
 
-`review setup` registers the MCP server with Claude Code and Codex. Then, in that session: *"address my review comments"*. The agent calls `get_review_feedback`, edits the code,
+`preview setup` registers the MCP server with Claude Code and Codex. Then, in that session: *"address my review comments"*. The agent calls `get_review_feedback`, edits the code,
 replies in threads with what it changed (`reply_to_thread`; resolving is yours, once you've checked it), drafts replies for GitHub for you to post (`draft_github_reply`), leaves notes for you (`add_review_note`), applies edits made
 by review agents (`get_review_changes`, `mark_review_changes_applied`), and calls `snapshot` so its work shows up
 as a new revision to review. The review is found from the session's directory: a review of that checkout, one
 that linked the session, or a PR review of the branch checked out there. Inside Claude Code its comments are
-labelled `@session` (set `REVIEW_AGENT_NAME` to change that).
+labelled `@session` (set `PREVIEW_AGENT_NAME` to change that).
 
 ## The session that wrote the code
 
@@ -207,18 +207,18 @@ session often spans many branches over days, so a review links the *slice* of tu
 * Edits that review agents make in a PR review's worktree are not in your checkout. They are offered to your
   session as patches (`get_review_changes`, applied with `git apply --3way`).
 * Your session picks both up through the MCP bridge (`get_review_feedback`, `get_review_changes`,
-  `reply_to_thread`, …), and the prompt hook that `review setup` installs tells it when something is waiting.
-  For one repository only (Claude Code): `review hooks install --project ~/projects/my-repo`.
+  `reply_to_thread`, …), and the prompt hook that `preview setup` installs tells it when something is waiting.
+  For one repository only (Claude Code): `preview hooks install --project ~/projects/my-repo`.
 
 For a PR review, your session's edits reach the review when they are pushed. The MCP `snapshot` tool fetches the
 PR's new head, the review also syncs whenever a linked session finishes a turn (while the review is open), and
 `g p` syncs by hand. The new revision then shows up with "new since your review" highlighting and an interdiff.
 
-The hook (`bin/review-hook.js`, UserPromptSubmit, the same script for Claude Code and Codex) adds a short note to the
+The hook (`bin/preview-hook.js`, UserPromptSubmit, the same script for Claude Code and Codex) adds a short note to the
 next prompt when something is waiting: the comments for the session and the pending agent edits. Each item is
 announced once, and marked delivered only after the note was printed; what the session already read through MCP
 isn't announced again. The hook never blocks a prompt, and it is silent when the server is not running. Remove it
-with `review setup --uninstall`.
+with `preview setup --uninstall`.
 
 ## Remote access over Tailscale
 
@@ -226,22 +226,22 @@ The normal server only listens on `127.0.0.1`. To use it from your other devices
 machine's Tailscale IP. This needs no root and no `tailscale serve`:
 
 ```bash
-REVIEW_TAILSCALE=1 REVIEW_ALLOWED_USERS=you@example.com review serve --no-open
-# → http://<machine>.<tailnet>.ts.net:4318   (port: REVIEW_REMOTE_PORT)
+PREVIEW_TAILSCALE=1 PREVIEW_ALLOWED_USERS=you@example.com preview serve --no-open
+# → http://<machine>.<tailnet>.ts.net:4318   (port: PREVIEW_REMOTE_PORT)
 ```
 
 Access fails closed: every connection's tailnet source IP is resolved with `tailscale whois`. A WireGuard-authenticated
-IP can't be spoofed, and the owning login must be in `REVIEW_ALLOWED_USERS`. Other people's devices, tagged devices,
+IP can't be spoofed, and the owning login must be in `PREVIEW_ALLOWED_USERS`. Other people's devices, tagged devices,
 and anything unknown get a 403. This matters because the agents can edit files and run commands as you. Traffic is
 plain HTTP inside the WireGuard tunnel, so it is encrypted on the wire.
 
-Alternative: put `tailscale serve` in front (HTTPS, needs root once). Set `REVIEW_REMOTE_PORT=4318` *without*
-`REVIEW_TAILSCALE` to get a loopback listener that trusts the `Tailscale-User-Login` header tailscaled injects, then
+Alternative: put `tailscale serve` in front (HTTPS, needs root once). Set `PREVIEW_REMOTE_PORT=4318` *without*
+`PREVIEW_TAILSCALE` to get a loopback listener that trusts the `Tailscale-User-Login` header tailscaled injects, then
 run `sudo tailscale serve --bg --https=8444 http://127.0.0.1:4318`.
 
 ## Data
 
-Everything lives in `~/.local/share/review` (override with `REVIEW_DATA_DIR`): the SQLite database, PR clones and
+Everything lives in `~/.local/share/preview` (override with `PREVIEW_DATA_DIR`; an existing `~/.local/share/review` from before the rename keeps being used): the SQLite database, PR clones and
 worktrees, and benchmark scratch directories. Review snapshots are pinned in your repository under
 `refs/review/*`; delete them with `git for-each-ref --format='%(refname)' refs/review | xargs -n1 git update-ref -d`.
 

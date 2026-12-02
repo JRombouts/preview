@@ -1,8 +1,9 @@
 // SQLite persistence (node:sqlite, no native deps). All review state that is not a git object lives here.
 
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { env } from "./env.ts";
 
 // node:sqlite prints an ExperimentalWarning on import; silence just that one.
 const origEmit = process.emitWarning;
@@ -14,7 +15,10 @@ process.emitWarning = function (warning: string | Error, ...rest: unknown[]) {
 const { DatabaseSync } = await import("node:sqlite");
 
 export function dataDir(): string {
-  const dir = process.env.REVIEW_DATA_DIR || path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share"), "review");
+  const share = process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share");
+  // the data of an install from before the rename to preview stays where it is (it holds absolute paths into it)
+  const legacy = path.join(share, "review");
+  const dir = env("DATA_DIR") || (existsSync(path.join(legacy, "review.db")) && !existsSync(path.join(share, "preview")) ? legacy : path.join(share, "preview"));
   mkdirSync(dir, { recursive: true });
   return dir;
 }
@@ -192,7 +196,7 @@ const COLUMNS: [table: string, column: string, def: string][] = [
 
 export function getDb(): DB {
   if (db) return db;
-  const file = process.env.REVIEW_DB || path.join(dataDir(), "review.db");
+  const file = env("DB") || path.join(dataDir(), "review.db");
   db = new DatabaseSync(file);
   db.exec(SCHEMA);
   for (const [table, column, def] of COLUMNS) {

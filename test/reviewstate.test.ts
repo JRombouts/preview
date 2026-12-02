@@ -8,8 +8,8 @@ import os from "node:os";
 import path from "node:path";
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), "review-test-"));
-process.env.REVIEW_DATA_DIR = path.join(tmp, "data");
-process.env.REVIEW_DB = path.join(tmp, "test.db");
+process.env.PREVIEW_DATA_DIR = path.join(tmp, "data");
+process.env.PREVIEW_DB = path.join(tmp, "test.db");
 
 type R = typeof import("../server/reviews.ts");
 let R: R;

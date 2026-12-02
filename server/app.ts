@@ -83,7 +83,7 @@ export function createApp(opts: AppOptions = {}) {
     await next();
     // failed actions are worth a line in the server log (diagnosing "it said failed" after the fact)
     if (c.req.path.startsWith("/api/") && (c.res.status >= 500 || (c.res.status >= 400 && c.req.method !== "GET")))
-      console.error(`[review] ${new Date().toISOString()} ${c.req.method} ${c.req.path} → ${c.res.status}${opts.remote ? " (tailnet)" : ""}`);
+      console.error(`[preview] ${new Date().toISOString()} ${c.req.method} ${c.req.path} → ${c.res.status}${opts.remote ? " (tailnet)" : ""}`);
   });
 
   app.onError((err, c) => {
@@ -112,16 +112,16 @@ export function createApp(opts: AppOptions = {}) {
     let gone = false;
     c.req.raw.signal?.addEventListener("abort", () => {
       gone = true;
-      console.error(`[review] ${new Date().toISOString()} refresh #${r.id}${body.github ? " (github)" : ""}: client went away after ${Date.now() - t0} ms ${via}`);
+      console.error(`[preview] ${new Date().toISOString()} refresh #${r.id}${body.github ? " (github)" : ""}: client went away after ${Date.now() - t0} ms ${via}`);
     });
     try {
       const res = body.github ? await syncGithub(r, cause) : { ...(await snapshot(r, cause ?? "refresh")), comments: undefined, pr: undefined };
       const pr = res.pr ? `, ${res.pr.ahead} ahead/${res.pr.behind} behind GitHub${res.pr.diverged ? " (diverged)" : ""}${res.pr.local ? "" : " (no local branch)"}` : "";
       if (body.github || Date.now() - t0 > 3000)
-        console.error(`[review] ${new Date().toISOString()} refresh #${r.id}${body.github ? " (github)" : ""}: r${res.revision.seq}${res.created ? " new" : ""}${pr}, comments ${JSON.stringify(res.comments ?? null)}, ${Date.now() - t0} ms ${via}${gone ? " (client gone)" : ""}`);
+        console.error(`[preview] ${new Date().toISOString()} refresh #${r.id}${body.github ? " (github)" : ""}: r${res.revision.seq}${res.created ? " new" : ""}${pr}, comments ${JSON.stringify(res.comments ?? null)}, ${Date.now() - t0} ms ${via}${gone ? " (client gone)" : ""}`);
       return c.json({ seq: res.revision.seq, created: res.created, comments: res.comments ?? null, pr: res.pr ?? null });
     } catch (e) {
-      console.error(`[review] ${new Date().toISOString()} refresh #${r.id}${body.github ? " (github)" : ""} failed after ${Date.now() - t0} ms ${via}: ${(e as Error).message}`);
+      console.error(`[preview] ${new Date().toISOString()} refresh #${r.id}${body.github ? " (github)" : ""} failed after ${Date.now() - t0} ms ${via}: ${(e as Error).message}`);
       throw e;
     }
   });
@@ -227,7 +227,7 @@ export function createApp(opts: AppOptions = {}) {
     if (b.ack) ackInbox(b.cwd, session, res.cursor);
     // the back-channel is worth watching: what each session was offered
     const items = res.reviews.map((x) => `#${x.id}:${x.threads.length}t/${x.patches.length}p`).join(" ");
-    if (items || b.ack) console.error(`[review] ${new Date().toISOString()} inbox ${session ?? "-"} ${b.cwd}: ${items || "nothing"}${b.ack ? " (acked)" : ""}`);
+    if (items || b.ack) console.error(`[preview] ${new Date().toISOString()} inbox ${session ?? "-"} ${b.cwd}: ${items || "nothing"}${b.ack ? " (acked)" : ""}`);
     return c.json(res);
   });
   app.post("/api/inbox/ack", async (c) => {
@@ -236,7 +236,7 @@ export function createApp(opts: AppOptions = {}) {
     const session = typeof b.session === "string" && /^[0-9a-f-]{36}$/.test(b.session) ? b.session : null;
     for (const rid of Object.keys(b.cursor)) getReview(Number(rid));
     ackInbox(b.cwd, session, b.cursor);
-    console.error(`[review] ${new Date().toISOString()} inbox ack ${session ?? "-"} ${b.cwd}: ${JSON.stringify(b.cursor)}`);
+    console.error(`[preview] ${new Date().toISOString()} inbox ack ${session ?? "-"} ${b.cwd}: ${JSON.stringify(b.cursor)}`);
     return c.json({ ok: true });
   });
   app.post("/api/resolve", async (c) => {

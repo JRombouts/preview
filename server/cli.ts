@@ -1,11 +1,11 @@
-// `review` command line.
+// `preview` command line.
 //
-//   review [path] [--base <ref>] [--head <ref>]   review a local repo (default: working tree vs default branch)
-//   review --pr <url | owner/repo#N | N> [path]    review a GitHub pull request
-//   review serve                                   just run the server
-//   review mcp                                     MCP bridge for Claude Code / Codex sessions (stdio)
-//   review setup [--uninstall] [--dry-run]         connect Claude Code and Codex: MCP server + prompt hook
-//   review hooks install|uninstall [--project <dir> | --user] [--dry-run]
+//   preview [path] [--base <ref>] [--head <ref>]   review a local repo (default: working tree vs default branch)
+//   preview --pr <url | owner/repo#N | N> [path]    review a GitHub pull request
+//   preview serve                                   just run the server
+//   preview mcp                                     MCP bridge for Claude Code / Codex sessions (stdio)
+//   preview setup [--uninstall] [--dry-run]         connect Claude Code and Codex: MCP server + prompt hook
+//   preview hooks install|uninstall [--project <dir> | --user] [--dry-run]
 //                                                  Claude Code hook that tells a session about review items for it
 //
 // If a server is already running it is reused; otherwise one is started in this process.
@@ -52,19 +52,19 @@ function openBrowser(url: string) {
   }
 }
 
-/** Add/remove the UserPromptSubmit hook in one repository's Claude Code settings (`review setup` does it for all). */
+/** Add/remove the UserPromptSubmit hook in one repository's Claude Code settings (`preview setup` does it for all). */
 async function hooks(args: string[]) {
   const action = args[0];
   const dry = args.includes("--dry-run");
   const pi = args.indexOf("--project");
   const user = args.includes("--user");
   if ((action !== "install" && action !== "uninstall") || (pi < 0 && !user)) {
-    console.log(`review hooks install|uninstall (--project <repo dir> | --user) [--dry-run]
+    console.log(`preview hooks install|uninstall (--project <repo dir> | --user) [--dry-run]
 
 Adds a UserPromptSubmit hook to Claude Code: on each prompt, if the review tool has items for that session
 (comments addressed to @session, or edits made by review agents that are not in its checkout yet), a short note is
-added to the prompt's context. It never blocks a prompt and prints nothing when the review server is not running.
-\`review setup\` installs it (and the MCP server) for all your Claude Code and Codex sessions at once.
+added to the prompt's context. It never blocks a prompt and prints nothing when the preview server is not running.
+\`preview setup\` installs it (and the MCP server) for all your Claude Code and Codex sessions at once.
 
   --project <dir>   <dir>/.claude/settings.local.json (just you, just this repository)
   --user            ~/.claude/settings.json (all your sessions)`);
@@ -74,10 +74,10 @@ added to the prompt's context. It never blocks a prompt and prints nothing when 
   const file = user ? path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"), "settings.json") : path.join(path.resolve(args[pi + 1] ?? "."), ".claude", "settings.local.json");
   const r = editHookFile(file, action === "install" ? hookCommand(port, DEFAULT_PORT) : null, dry);
   if (r === null) {
-    console.error(`review: ${file} is not valid JSON; not touching it.`);
+    console.error(`preview: ${file} is not valid JSON; not touching it.`);
     process.exit(1);
   }
-  console.log(`review: ${r === "unchanged" ? "nothing to do" : `${dry ? "would have " : ""}${r} the UserPromptSubmit hook`} (${file})`);
+  console.log(`preview: ${r === "unchanged" ? "nothing to do" : `${dry ? "would have " : ""}${r} the UserPromptSubmit hook`} (${file})`);
 }
 
 async function main() {
@@ -91,19 +91,19 @@ async function main() {
     return;
   }
   if (argv[0] === "mcp") {
-    process.env.REVIEW_PORT ??= String(port);
+    process.env.PREVIEW_PORT ??= String(port);
     (await import("./mcp.ts")).runMcp();
     return;
   }
   if (argv[0] === "help" || bool("--help") || bool("-h")) {
-    console.log(`review — local-first code review for agent-written change sets
+    console.log(`preview — local-first code review for agent-written change sets
 
-  review [path] [--base <ref>] [--head <ref>]   review a local repository (default: working tree vs default branch)
-  review --pr <url | owner/repo#N | N> [path]    review a GitHub pull request (clones if no path is given)
-  review serve                                   run the server only
-  review setup [--uninstall] [--dry-run]         connect Claude Code and Codex (MCP server + prompt hook)
-  review mcp                                     MCP bridge (stdio) for Claude Code / Codex sessions
-  review hooks install (--project <dir> | --user) the prompt hook for one repository only (Claude Code)
+  preview [path] [--base <ref>] [--head <ref>]   review a local repository (default: working tree vs default branch)
+  preview --pr <url | owner/repo#N | N> [path]    review a GitHub pull request (clones if no path is given)
+  preview serve                                   run the server only
+  preview setup [--uninstall] [--dry-run]         connect Claude Code and Codex (MCP server + prompt hook)
+  preview mcp                                     MCP bridge (stdio) for Claude Code / Codex sessions
+  preview hooks install (--project <dir> | --user) the prompt hook for one repository only (Claude Code)
 Options: --port <n> (default ${DEFAULT_PORT}), --no-open`);
     return;
   }
@@ -117,13 +117,13 @@ Options: --port <n> (default ${DEFAULT_PORT}), --no-open`);
 
   let ownServer = false;
   if (!(await alive())) {
-    process.env.REVIEW_PORT = String(port);
+    process.env.PREVIEW_PORT = String(port);
     const { startServer } = await import("./main.ts");
     startServer(port);
     ownServer = true;
   }
   if (serveOnly) {
-    if (!ownServer) console.log(`[review] already running at ${base}`);
+    if (!ownServer) console.log(`[preview] already running at ${base}`);
     if (!noOpen) openBrowser(base);
     if (!ownServer) process.exit(0);
     return;
@@ -135,11 +135,11 @@ Options: --port <n> (default ${DEFAULT_PORT}), --no-open`);
   });
   const body = await res.json();
   if (!res.ok) {
-    console.error(`review: ${body.error ?? res.statusText}`);
+    console.error(`preview: ${body.error ?? res.statusText}`);
     process.exit(1);
   }
   const url = `${base}/#/r/${body.id}`;
-  console.log(`[review] ${body.title}\n         ${url}`);
+  console.log(`[preview] ${body.title}\n         ${url}`);
   if (!noOpen) openBrowser(url);
   if (!ownServer) process.exit(0);
 }

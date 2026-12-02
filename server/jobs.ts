@@ -172,7 +172,7 @@ export function enqueue(review: ReviewRow, thread: ThreadRow, agent: AgentConfig
     t,
   );
   emitJob(id);
-  void runJob(id, mode).catch((e) => console.error("[review] job", id, e));
+  void runJob(id, mode).catch((e) => console.error("[preview] job", id, e));
   return id;
 }
 

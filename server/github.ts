@@ -13,6 +13,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { Git, gitFor } from "./git.ts";
 import { dataDir } from "./db.ts";
+import { env } from "./env.ts";
 
 export interface PrRef {
   slug: string; // owner/name
@@ -47,7 +48,7 @@ function run(cmd: string, args: string[], cwd?: string, input?: string): Promise
 
 /** Run the GitHub CLI (stdout; rejects with its stderr). */
 export function gh(args: string[], input?: string): Promise<string> {
-  return run(process.env.REVIEW_GH || "gh", args, undefined, input); // REVIEW_GH: tests use a stand-in
+  return run(env("GH") || "gh", args, undefined, input); // PREVIEW_GH: tests use a stand-in
 }
 
 export interface PrInfo {

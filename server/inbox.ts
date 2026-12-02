@@ -184,7 +184,7 @@ export async function inbox(cwd: string, session: string | null): Promise<{ revi
   }
   if (lines.length)
     lines.push(
-      "Use the `review` MCP tools: get_review_feedback (threads), reply_to_thread (say what you changed; the reviewer resolves the thread after checking it), get_review_changes + mark_review_changes_applied (apply the agents' edits with `git apply --3way`), snapshot (commit first, but don't push: the reviewer reviews your commits before they go to GitHub and asks for the push). If the developer's current request is unrelated, mention these briefly and carry on with the request.",
+      "Use the `preview` MCP tools: get_review_feedback (threads), reply_to_thread (say what you changed; the reviewer resolves the thread after checking it), get_review_changes + mark_review_changes_applied (apply the agents' edits with `git apply --3way`), snapshot (commit first, but don't push: the reviewer reviews your commits before they go to GitHub and asks for the push). If the developer's current request is unrelated, mention these briefly and carry on with the request.",
     );
   return { reviews: out, text: lines.join("\n"), cursor: cursorOut };
 }

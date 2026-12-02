@@ -12,14 +12,15 @@ import { getReview, hasPr, listReviews, prStatus, refreshFromGithub, snapshot, s
 import { getDb } from "./db.ts";
 import { gitFor } from "./git.ts";
 import { tailscaleSelf } from "./tailscale.ts";
+import { env } from "./env.ts";
 
-export const DEFAULT_PORT = Number(process.env.REVIEW_PORT || 4317);
+export const DEFAULT_PORT = Number(env("PORT") || 4317);
 
 export function startServer(port = DEFAULT_PORT, host = "127.0.0.1") {
   getDb();
   const app = createApp();
   const server = serve({ fetch: app.fetch, port, hostname: host });
-  console.log(`[review] listening on http://localhost:${port}`);
+  console.log(`[preview] listening on http://localhost:${port}`);
   startRemoteListener();
   // Warm the session index (the first scan of ~/.claude/projects can take seconds) so hooks and the UI are fast.
   setTimeout(async () => {
@@ -27,11 +28,11 @@ export function startServer(port = DEFAULT_PORT, host = "127.0.0.1") {
   }, 500).unref();
 
   // Watch workdirs of reviews someone is looking at; new edits (human or agent) become new revisions.
-  const POLL_MS = Number(process.env.REVIEW_POLL_MS || 3000);
+  const POLL_MS = Number(env("POLL_MS") || 3000);
   let polling = false;
   const lastSeen = new Map<number, string | null>();
   // While a review with a pull request is open, colleagues' new comments (and the PR's state) come in by themselves.
-  const GH_MS = Number(process.env.REVIEW_GH_POLL_MS || 120_000);
+  const GH_MS = Number(env("GH_POLL_MS") || 120_000);
   const ghChecked = new Map<number, number>();
   setInterval(async () => {
     if (polling) return;
@@ -43,7 +44,7 @@ export function startServer(port = DEFAULT_PORT, host = "127.0.0.1") {
         const state = prStatus(full)?.state;
         if (hasSubscribers(r.id) && hasPr(full) && state !== "MERGED" && state !== "CLOSED" && Date.now() - (ghChecked.get(r.id) ?? 0) > GH_MS) {
           ghChecked.set(r.id, Date.now());
-          void refreshFromGithub(full).catch((e) => console.error(`[review] background GitHub check of #${r.id} failed: ${(e as Error).message}`));
+          void refreshFromGithub(full).catch((e) => console.error(`[preview] background GitHub check of #${r.id} failed: ${(e as Error).message}`));
         }
         if (!hasSubscribers(r.id) || isWorkdirBusy(r.workdir)) continue;
         // Only record a revision once the working tree has been stable for one poll interval, so an editor or an
@@ -117,27 +118,27 @@ if (process.argv[1]?.endsWith("server/main.ts")) {
 
 /**
  * Optional second listener for access from other devices on the tailnet. Fails closed: requires
- * REVIEW_ALLOWED_USERS (Tailscale logins).
+ * PREVIEW_ALLOWED_USERS (Tailscale logins).
  *
- *   REVIEW_TAILSCALE=1            listen directly on this machine's Tailscale IP (port REVIEW_REMOTE_PORT, default
+ *   PREVIEW_TAILSCALE=1            listen directly on this machine's Tailscale IP (port PREVIEW_REMOTE_PORT, default
  *                                 4318); callers are identified with `tailscale whois`. No root needed.
- *   REVIEW_REMOTE_PORT=<port>     (without REVIEW_TAILSCALE) listen on loopback for `tailscale serve`, which injects
+ *   PREVIEW_REMOTE_PORT=<port>     (without PREVIEW_TAILSCALE) listen on loopback for `tailscale serve`, which injects
  *                                 the Tailscale-User-Login header.
  */
 function startRemoteListener() {
-  const direct = process.env.REVIEW_TAILSCALE === "1" || process.env.REVIEW_TAILSCALE === "true";
-  const port = Number(process.env.REVIEW_REMOTE_PORT || (direct ? 4318 : 0));
+  const direct = env("TAILSCALE") === "1" || env("TAILSCALE") === "true";
+  const port = Number(env("REMOTE_PORT") || (direct ? 4318 : 0));
   if (!port) return;
-  const users = (process.env.REVIEW_ALLOWED_USERS || "").split(",").map((u) => u.trim()).filter(Boolean);
+  const users = (env("ALLOWED_USERS") || "").split(",").map((u) => u.trim()).filter(Boolean);
   if (!users.length) {
-    console.error("[review] remote access requested but REVIEW_ALLOWED_USERS is empty: remote listener NOT started");
+    console.error("[preview] remote access requested but PREVIEW_ALLOWED_USERS is empty: remote listener NOT started");
     return;
   }
-  const extraHosts = (process.env.REVIEW_ALLOWED_HOSTS || "").split(",").map((h) => h.trim().replace(/\.$/, "")).filter(Boolean);
+  const extraHosts = (env("ALLOWED_HOSTS") || "").split(",").map((h) => h.trim().replace(/\.$/, "")).filter(Boolean);
   if (!direct) {
     const app = createApp({ allowedHosts: extraHosts, remote: { allowedUsers: users, identity: "header" } });
     serve({ fetch: app.fetch, port, hostname: "127.0.0.1" });
-    console.log(`[review] remote listener (for tailscale serve) on 127.0.0.1:${port} for ${users.join(", ")}`);
+    console.log(`[preview] remote listener (for tailscale serve) on 127.0.0.1:${port} for ${users.join(", ")}`);
     return;
   }
   void tailscaleSelf()
@@ -145,7 +146,7 @@ function startRemoteListener() {
       const hosts = [self.ipv4, self.dnsName, self.hostName, ...extraHosts].filter(Boolean);
       const app = createApp({ allowedHosts: hosts, remote: { allowedUsers: users, identity: "whois" } });
       serve({ fetch: app.fetch, port, hostname: self.ipv4 });
-      console.log(`[review] tailnet listener on http://${self.dnsName || self.ipv4}:${port} for ${users.join(", ")}`);
+      console.log(`[preview] tailnet listener on http://${self.dnsName || self.ipv4}:${port} for ${users.join(", ")}`);
     })
-    .catch((e) => console.error(`[review] could not start tailnet listener: ${(e as Error).message}`));
+    .catch((e) => console.error(`[preview] could not start tailnet listener: ${(e as Error).message}`));
 }

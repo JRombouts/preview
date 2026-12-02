@@ -8,9 +8,9 @@ import os from "node:os";
 import path from "node:path";
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), "review-gh-test-"));
-process.env.REVIEW_DATA_DIR = path.join(tmp, "data");
-process.env.REVIEW_DB = path.join(tmp, "test.db");
-process.env.REVIEW_CLAUDE_PROJECTS = path.join(tmp, "claude-projects");
+process.env.PREVIEW_DATA_DIR = path.join(tmp, "data");
+process.env.PREVIEW_DB = path.join(tmp, "test.db");
+process.env.PREVIEW_CLAUDE_PROJECTS = path.join(tmp, "claude-projects");
 
 let R: typeof import("../server/reviews.ts");
 let G: typeof import("../server/ghcomments.ts");
@@ -167,7 +167,7 @@ process.stdout.write(JSON.stringify({ id: n, html_url: "https://github.com/o/r/p
 `,
     { mode: 0o755 },
   );
-  process.env.REVIEW_GH = fake;
+  process.env.PREVIEW_GH = fake;
   const calls = () => readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l));
 
   const data: import("../server/ghcomments.ts").GhComments = {
@@ -207,7 +207,7 @@ process.stdout.write(JSON.stringify({ id: n, html_url: "https://github.com/o/r/p
   data.reviewComments.push(mine(Number(/#c(\d+)$/.exec(c1.url!)![1]), c1.body));
   data.issueComments.push({ id: Number(/#c(\d+)$/.exec(c2.url!)![1]), user: user("JRombouts"), body: c2.body, html_url: c2.url!, created_at: T(2), updated_at: "2026-11-27T10:00:00Z" });
   assert.deepEqual(await G.importGithubComments(review, data), { added: 0, updated: 0 });
-  delete process.env.REVIEW_GH;
+  delete process.env.PREVIEW_GH;
 });
 
 test("the session's drafts for GitHub: stored, never posted by themselves, shown and posted exactly; refused when the draft changed; thread states untouched", async () => {
@@ -238,7 +238,7 @@ process.stdout.write(JSON.stringify({ id: n, html_url: "https://github.com/o/r/p
 `,
     { mode: 0o755 },
   );
-  process.env.REVIEW_GH = fake;
+  process.env.PREVIEW_GH = fake;
   // the posts (anything else running in the background may call gh too)
   const calls = () =>
     ((readFileSync(log, { encoding: "utf8", flag: "a+" }).trim() || null)?.split("\n").map((l) => JSON.parse(l)) ?? []).filter((c: { args: string[] }) => c.args.slice(0, 3).join(" ") === "api -X POST");
@@ -306,7 +306,7 @@ process.stdout.write(JSON.stringify({ id: n, html_url: "https://github.com/o/r/p
   G.discardGithubDraft(review, inline.id);
   assert.ok(!(await R.threadsFor(review, null)).find((t) => t.id === inline.id)!.github_draft);
   assert.equal(calls().length, 3);
-  delete process.env.REVIEW_GH;
+  delete process.env.PREVIEW_GH;
 });
 
 test("only the reviewer resolves: the session's reply leaves a thread open (resolve is ignored) and reopens a resolved one", async () => {

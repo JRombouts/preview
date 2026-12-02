@@ -4,10 +4,10 @@
 // which the agent adds to the context of the prompt (both read the same input: session_id and cwd as JSON on stdin,
 // and take plain stdout as context). Fails open: never blocks a prompt, prints nothing on any error.
 //
-// Installed by `review setup` (all your sessions), or `review hooks install --project <repo>` for one repository.
+// Installed by `preview setup` (all your sessions), or `preview hooks install --project <repo>` for one repository.
 
-const PORT = process.env.REVIEW_PORT || "4317";
-const BASE = (process.env.REVIEW_URL || `http://localhost:${PORT}`).replace(/\/$/, "");
+const PORT = process.env.PREVIEW_PORT || process.env.REVIEW_PORT || "4317";
+const BASE = (process.env.PREVIEW_URL || process.env.REVIEW_URL || `http://localhost:${PORT}`).replace(/\/$/, "");
 
 async function main() {
   let raw = "";

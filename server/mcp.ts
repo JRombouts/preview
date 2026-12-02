@@ -4,14 +4,15 @@
 //   claude mcp add review -- review mcp
 //   codex mcp add review -- review mcp
 //
-// The bridge talks to the running review server over HTTP (REVIEW_URL, default http://localhost:4317).
+// The bridge talks to the running review server over HTTP (PREVIEW_URL, default http://localhost:4317).
 
 import { authorLabel, forSession, sessionAnsweredLast, unansweredOnGithub } from "./handoff.ts";
 import { createInterface } from "node:readline";
 import { realpathSync } from "node:fs";
+import { env } from "./env.ts";
 
-const BASE = (process.env.REVIEW_URL || `http://localhost:${process.env.REVIEW_PORT || 4317}`).replace(/\/$/, "");
-const AGENT = process.env.REVIEW_AGENT_NAME || (process.env.CLAUDECODE ? "session" : "agent");
+const BASE = (env("URL") || `http://localhost:${env("PORT") || 4317}`).replace(/\/$/, "");
+const AGENT = env("AGENT_NAME") || (process.env.CLAUDECODE ? "session" : "agent");
 
 async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(BASE + path, {
@@ -270,7 +271,7 @@ export function runMcp() {
           result: {
             protocolVersion: params?.protocolVersion ?? "2025-06-18",
             capabilities: { tools: {} },
-            serverInfo: { name: "review", version: "0.1.0" },
+            serverInfo: { name: "preview", version: "0.1.0" },
             instructions:
               "Bridge to the human's local code review tool. Use get_review_feedback to see what the reviewer asked for, reply_to_thread to answer, add_review_note to explain your changes, and snapshot after edits so they show up as a reviewable revision.",
           },

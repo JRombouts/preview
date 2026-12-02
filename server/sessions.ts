@@ -15,9 +15,10 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { q } from "./db.ts";
+import { env } from "./env.ts";
 
 export function claudeProjectsDir(): string {
-  return process.env.REVIEW_CLAUDE_PROJECTS || path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"), "projects");
+  return env("CLAUDE_PROJECTS") || path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"), "projects");
 }
 
 export const SESSION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

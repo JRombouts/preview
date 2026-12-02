@@ -12,6 +12,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { dataDir } from "./db.ts";
+import { env } from "./env.ts";
 
 export type AgentMode = "edit" | "read" | "exec";
 
@@ -51,7 +52,7 @@ function which(cmd: string): boolean {
 let cached: AgentConfig[] | null = null;
 
 export function configPath(): string {
-  return process.env.REVIEW_CONFIG || path.join(dataDir(), "config.json");
+  return env("CONFIG") || path.join(dataDir(), "config.json");
 }
 
 export function loadAgents(): AgentConfig[] {
@@ -63,21 +64,22 @@ export function loadAgents(): AgentConfig[] {
       const raw = JSON.parse(readFileSync(file, "utf8"));
       if (Array.isArray(raw.agents)) fromFile = raw.agents;
     } catch (e) {
-      console.warn(`[review] could not parse ${file}: ${(e as Error).message}`);
+      console.warn(`[preview] could not parse ${file}: ${(e as Error).message}`);
     }
   }
   const agents: AgentConfig[] = fromFile ?? [
     { id: "claude", label: "Claude", type: "claude-cli", color: "#d97757" },
     { id: "codex", label: "Codex", type: "codex-cli", color: "#10a37f" },
   ];
-  if (!fromFile && process.env.REVIEW_OPENAI_MODEL) {
+  const model = env("OPENAI_MODEL");
+  if (!fromFile && model) {
     agents.push({
-      id: process.env.REVIEW_OPENAI_ID || "gpt",
-      label: process.env.REVIEW_OPENAI_LABEL || process.env.REVIEW_OPENAI_MODEL,
+      id: env("OPENAI_ID") || "gpt",
+      label: env("OPENAI_LABEL") || model,
       type: "openai",
       baseUrl: process.env.OPENAI_BASE_URL || "https://api.openai.com/v1",
       apiKeyEnv: "OPENAI_API_KEY",
-      model: process.env.REVIEW_OPENAI_MODEL,
+      model,
     });
   }
   cached = agents;

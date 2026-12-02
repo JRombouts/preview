@@ -181,7 +181,7 @@ export async function openReview(id: number) {
     const rev = revisions[revisions.length - 1]?.seq ?? 1;
     const def = agents.find((a) => a.id === state.defaultAgent && a.available) ?? agents.find((a) => a.available) ?? agents[0];
     setState({ review, revisions, agents, templates, rev, defaultAgent: def?.id ?? "claude" });
-    document.title = `${review.title} · review`;
+    document.title = `${review.title} · preview`;
     void loadSessions();
     await Promise.all([loadFiles(), loadThreads(), loadJobs()]);
     connectEvents(id);

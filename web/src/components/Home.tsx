@@ -11,7 +11,7 @@ export function Home() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
-    document.title = "review";
+    document.title = "preview";
     void api.reviews().then(setReviews).catch((e) => setErr(e.message));
   }, []);
 
@@ -33,7 +33,7 @@ export function Home() {
   return (
     <div className="home">
       <h1>
-        <span className="logo">◧</span> review
+        <span className="logo">◧</span> preview
       </h1>
       <p className="muted">Review change sets — local branches, working trees with uncommitted agent edits, or GitHub pull requests — with per-line review tracking and agents on tap.</p>
       <form className="newform" onSubmit={create}>

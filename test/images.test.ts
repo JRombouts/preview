@@ -10,9 +10,9 @@ import { fileRows, type Row } from "../web/src/rows.ts";
 import type { FileDetail, FileEntry } from "../web/src/types.ts";
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), "review-img-test-"));
-process.env.REVIEW_DATA_DIR = path.join(tmp, "data");
-process.env.REVIEW_DB = path.join(tmp, "test.db");
-process.env.REVIEW_CLAUDE_PROJECTS = path.join(tmp, "claude-projects");
+process.env.PREVIEW_DATA_DIR = path.join(tmp, "data");
+process.env.PREVIEW_DB = path.join(tmp, "test.db");
+process.env.PREVIEW_CLAUDE_PROJECTS = path.join(tmp, "claude-projects");
 
 let R: typeof import("../server/reviews.ts");
 before(async () => {

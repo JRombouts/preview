@@ -10,9 +10,9 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), "review-sess-test-"));
-process.env.REVIEW_DATA_DIR = path.join(tmp, "data");
-process.env.REVIEW_DB = path.join(tmp, "test.db");
-process.env.REVIEW_CLAUDE_PROJECTS = path.join(tmp, "claude-projects");
+process.env.PREVIEW_DATA_DIR = path.join(tmp, "data");
+process.env.PREVIEW_DB = path.join(tmp, "test.db");
+process.env.PREVIEW_CLAUDE_PROJECTS = path.join(tmp, "claude-projects");
 
 let R: typeof import("../server/reviews.ts");
 let A: typeof import("../server/authoring.ts");
@@ -52,7 +52,7 @@ class Transcript {
   sid = randomUUID();
   n = 0;
   constructor(public cwd: string) {
-    const dir = path.join(process.env.REVIEW_CLAUDE_PROJECTS!, cwd.replace(/[/.]/g, "-"));
+    const dir = path.join(process.env.PREVIEW_CLAUDE_PROJECTS!, cwd.replace(/[/.]/g, "-"));
     mkdirSync(dir, { recursive: true });
     this.file = path.join(dir, `${this.sid}.jsonl`);
     writeFileSync(this.file, "");

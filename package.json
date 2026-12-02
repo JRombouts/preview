@@ -1,12 +1,12 @@
 {
-  "name": "review",
+  "name": "preview",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "description": "Local-first code review environment optimised for human understanding of (LLM-written) change sets",
   "license": "MIT",
   "bin": {
-    "review": "bin/review.js"
+    "preview": "bin/preview.js"
   },
   "scripts": {
     "prepare": "vite build",

@@ -1,4 +1,4 @@
-# review — design
+# preview — design
 
 > When LLMs write most of the code, the bottleneck is the human: reading change sets, understanding how they
 > fit the bigger picture, and steering the agents. This tool is built around that bottleneck.
@@ -166,7 +166,7 @@ Two complementary integration styles, both on the user's existing subscriptions:
      ("✎ Edited files → r7 · View the edit").
    * **OpenAI-compatible** endpoints (`/chat/completions`, streamed) work as answer-only agents. They get the relevant
      diff in their prompt, and propose code changes as diff blocks.
-2. **Pull: MCP bridge.** `review mcp` is a stdio MCP server that lets an *interactive* Claude Code or Codex session
+2. **Pull: MCP bridge.** `preview mcp` is a stdio MCP server that lets an *interactive* Claude Code or Codex session
    act on the review:
    * `get_review_feedback`: open threads with anchors, excerpts and the conversation,
    * `reply_to_thread`, optionally resolving it,
@@ -239,7 +239,7 @@ that wrote it, so the review links those sessions.
   checkout other than the session's become patches, one per job, applied by the session with
   `git apply --3way`. The MCP bridge exposes both; it resolves the review from the session's directory and
   `CLAUDE_CODE_SESSION_ID`, which Claude Code passes to MCP servers. The optional UserPromptSubmit hook
-  (`bin/review-hook.js`, plain Node, 1.5 s budget, fails open) prints a note that Claude Code adds to the prompt's
+  (`bin/preview-hook.js`, plain Node, 1.5 s budget, fails open) prints a note that Claude Code adds to the prompt's
   context, then acknowledges what it printed. A timeout re-delivers rather than loses. Delivery is tracked per
   (review, session). The hook's lookup never waits for a cold session scan.
 * **Cost control.** Provenance is fetched for the files on screen, plus at most 200 files when the Session tab is
@@ -293,7 +293,7 @@ Core loop: `j/k` change · `r` mark reviewed and jump to the next unreviewed cha
 `comments(author, body, job_id)`, `jobs(agent, status, activity, result, rev_before, rev_after)`,
 `review_sessions(session_id, state)` (pinned/hidden overrides), `spawned_sessions`, `session_inbox(session_key,
 last_comment_id)`; `reviews.head_branch` and `reviews.prefs` (author-context mode, applied agent edits).
-The data lives in `~/.local/share/review` (`REVIEW_DATA_DIR`); PR clones and worktrees live under it too.
+The data lives in `~/.local/share/preview` (`PREVIEW_DATA_DIR`); PR clones and worktrees live under it too.
 
 ## Roadmap
 
