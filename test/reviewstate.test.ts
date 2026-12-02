@@ -225,3 +225,41 @@ after(async () => {
   (await import("../server/git.ts")).closeAllGit();
   rmSync(tmp, { recursive: true, force: true });
 });
+
+test("repository map: directory sizes exclude the asked-about files; deleted files are sized from the base tree; assets weigh little", async () => {
+  const dir = makeRepo();
+  setFile(dir, "docs/fig.png", "x".repeat(50_000));
+  setFile(dir, "docs/readme.md", "hello\n");
+  sh(dir, "add", "-A");
+  sh(dir, "commit", "-q", "-m", "docs");
+  sh(dir, "branch", "-f", "main");
+  editLine(dir, "src/a.ts", 5, "const line5 = changed(5);");
+  rmSync(path.join(dir, "src/b.ts"));
+  const review = await R.createReview({ repoPath: dir, base: "main" });
+  const { repoMap } = await import("../server/repomap.ts");
+  const m = await repoMap(review, null, ["src/a.ts", "src/b.ts"]);
+  const dirs = Object.fromEntries(m.dirs.map(([d, w, c]) => [d, { w, c }]));
+  assert.equal(dirs["src"], undefined, "src only holds asked-about files");
+  assert.equal(dirs["docs"].c, 2);
+  assert.equal(dirs["docs"].w, 8 * 1024 + 6, "the image is capped at 8 KB");
+  assert.equal(m.sizes["src/a.ts"][0], readFileSync(path.join(dir, "src/a.ts")).length);
+  assert.equal(m.sizes["src/b.ts"][0], lines(10, "b").length, "deleted: sized from the base tree");
+  assert.equal(m.estimated, 0);
+  assert.equal(m.files, 3);
+});
+
+test("repository map in a blob-less clone: absent blobs are reported unknown, never fetched", async () => {
+  const src = makeRepo();
+  sh(src, "config", "uploadpack.allowFilter", "true");
+  const clone = path.join(tmp, "partial");
+  execFileSync("git", ["clone", "-q", "--filter=blob:none", "--no-checkout", "file://" + src, clone]);
+  sh(clone, "-c", "advice.detachedHead=false", "checkout", "-q", "origin/main", "--", "src/a.ts"); // fetches this one blob
+  const tree = sh(clone, "rev-parse", "origin/main^{tree}").trim();
+  const objects = () => sh(clone, "count-objects", "-v");
+  const before = objects();
+  const { listTree } = await import("../server/repomap.ts");
+  const l = await listTree(clone, tree);
+  assert.equal(l.sizes.get("src/a.ts"), lines(30).length);
+  assert.equal(l.sizes.get("src/b.ts"), null, "absent: unknown, estimated by the map");
+  assert.equal(objects(), before, "nothing was fetched");
+});

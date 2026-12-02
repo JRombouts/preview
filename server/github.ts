@@ -3,6 +3,10 @@
 // A PR is reviewed exactly like a local branch: its head is fetched into the local object database, a
 // dedicated worktree is checked out at the PR head (so agents can read and edit real files), and snapshots
 // are taken from that worktree. Nothing is pushed back automatically.
+//
+// The developer's own (unpushed) commits come first: when their local branch is ahead of the PR, the worktree
+// follows it, so the reviewer reviews those commits before they go to GitHub. The PR head then only says what has
+// been pushed.
 
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
@@ -27,9 +31,11 @@ export function parsePrRef(input: string | number, fallbackSlug?: string | null)
   return null;
 }
 
-function run(cmd: string, args: string[], cwd?: string): Promise<string> {
+function run(cmd: string, args: string[], cwd?: string, input?: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const p = spawn(cmd, args, { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+    if (input !== undefined) p.stdin.end(input);
+    else p.stdin.end();
     let out = "";
     let err = "";
     p.stdout.on("data", (d) => (out += d));
@@ -37,6 +43,11 @@ function run(cmd: string, args: string[], cwd?: string): Promise<string> {
     p.on("error", reject);
     p.on("close", (code) => (code === 0 ? resolve(out) : reject(new Error(`${cmd} ${args.join(" ")}: ${err.trim() || "exit " + code}`))));
   });
+}
+
+/** Run the GitHub CLI (stdout; rejects with its stderr). */
+export function gh(args: string[], input?: string): Promise<string> {
+  return run(process.env.REVIEW_GH || "gh", args, undefined, input); // REVIEW_GH: tests use a stand-in
 }
 
 export interface PrInfo {
@@ -49,10 +60,12 @@ export interface PrInfo {
   headRefOid: string;
   baseRefOid: string;
   author?: { login: string };
+  state?: "OPEN" | "CLOSED" | "MERGED";
+  isDraft?: boolean;
 }
 
 export async function prView(ref: PrRef): Promise<PrInfo> {
-  const out = await run("gh", ["pr", "view", String(ref.number), "-R", ref.slug, "--json", "number,title,body,url,baseRefName,headRefName,headRefOid,baseRefOid,author"]);
+  const out = await gh(["pr", "view", String(ref.number), "-R", ref.slug, "--json", "number,title,body,url,baseRefName,headRefName,headRefOid,baseRefOid,author,state,isDraft"]);
   return JSON.parse(out);
 }
 
@@ -62,22 +75,30 @@ export function slugFromUrl(url: string): string | null {
   return m ? m[1] : null;
 }
 
+/** The repository's remotes as configured (`git remote -v` would show URLs after `insteadOf` rewriting). */
+async function remotes(git: Git): Promise<[name: string, url: string][]> {
+  const out = (await git.tryRun(["config", "--get-regexp", "^remote\\..*\\.url$"])) ?? "";
+  return out
+    .split("\n")
+    .map((l) => l.split(/\s+/))
+    .filter(([k, url]) => k && url)
+    .map(([k, url]) => [k.slice("remote.".length, -".url".length), url]);
+}
+
+/** The GitHub repositories (owner/name) of all remotes: a fork's checkout has its PRs' repository as `upstream`. */
+export async function remoteSlugs(git: Git): Promise<string[]> {
+  return [...new Set((await remotes(git)).map(([, url]) => slugFromUrl(url)).filter((s): s is string => !!s))];
+}
+
 export async function remoteForSlug(git: Git, slug: string): Promise<string | null> {
-  const out = await git.run(["remote", "-v"]);
-  for (const line of out.split("\n")) {
-    const [name, url] = line.split(/\s+/);
-    if (url && slugFromUrl(url)?.toLowerCase() === slug.toLowerCase()) return name;
-  }
+  for (const [name, url] of await remotes(git)) if (slugFromUrl(url)?.toLowerCase() === slug.toLowerCase()) return name;
   return null;
 }
 
 export async function repoSlug(git: Git): Promise<string | null> {
-  const out = await git.tryRun(["remote", "-v"]);
-  if (!out) return null;
   let first: string | null = null;
-  for (const line of out.split("\n")) {
-    const [name, url] = line.split(/\s+/);
-    const s = url ? slugFromUrl(url) : null;
+  for (const [name, url] of await remotes(git)) {
+    const s = slugFromUrl(url);
     if (s && name === "origin") return s;
     if (s && !first) first = s;
   }
@@ -117,20 +138,65 @@ export async function checkoutPr(repoPath: string, ref: PrRef, reviewKey: string
   return { workdir, baseRef: `${prefix}/base`, headSha, info };
 }
 
-/** Pull new commits pushed to the PR. Refuses to clobber local (agent) edits in the worktree. */
-export async function syncPr(repoPath: string, workdir: string, ref: PrRef): Promise<{ moved: boolean; headSha: string; info: PrInfo }> {
+/** The developer's own branch for a PR: a repository (path) where `refs/heads/<branch>` has their commits. */
+export interface LocalBranch {
+  repo: string;
+  branch: string;
+}
+
+export interface PrSync {
+  moved: boolean;
+  /** what the review worktree is at now */
+  headSha: string;
+  /** the PR's head on GitHub */
+  prHead: string;
+  /** the developer's local branch, when known */
+  localHead: string | null;
+  /** commits in headSha that are not on GitHub yet / on GitHub but not in headSha */
+  ahead: number;
+  behind: number;
+  /** the local branch and the PR have both moved on (headSha is the local branch) */
+  diverged: boolean;
+  info: PrInfo;
+}
+
+/**
+ * Bring the review worktree to the newest version of the PR branch: the developer's local branch when it has
+ * commits that are not on GitHub yet, else the PR head. Never moves backwards: a local branch ahead of the PR stays
+ * the head until it is pushed. The developer's repository is only read (its branch is fetched into this clone).
+ * Refuses to clobber local (agent) edits in the worktree.
+ */
+export async function syncPr(repoPath: string, workdir: string, ref: PrRef, local?: LocalBranch | null): Promise<PrSync> {
   const git = gitFor(repoPath);
   const info = await prView(ref);
   const remote = (await remoteForSlug(git, ref.slug)) ?? `https://github.com/${ref.slug}.git`;
   const prefix = `refs/review/pr/${ref.number}`;
   await git.run(["fetch", "--no-tags", remote, `+refs/pull/${ref.number}/head:${prefix}/head`, `+refs/heads/${info.baseRefName}:${prefix}/base`]);
-  const headSha = (await git.run(["rev-parse", `${prefix}/head`])).trim();
+  const prHead = (await git.run(["rev-parse", `${prefix}/head`])).trim();
+  let localHead: string | null = null;
+  if (local && (await git.tryRun(["fetch", "--no-tags", local.repo, `+refs/heads/${local.branch}:${prefix}/local`])) !== null) {
+    localHead = await git.revParse(`${prefix}/local`);
+  }
+  const isAncestor = async (a: string, b: string) => (await git.tryRun(["merge-base", "--is-ancestor", a, b])) !== null;
+  let headSha = prHead;
+  let diverged = false;
+  if (localHead && localHead !== prHead && !(await isAncestor(localHead, prHead))) {
+    // ahead of the PR (unpushed commits), or diverged from it (e.g. rebased locally): the local branch is what
+    // will be pushed, so it is what to review
+    headSha = localHead;
+    diverged = !(await isAncestor(prHead, localHead));
+  }
+  const count = async (...revs: string[]) => Number((await git.run(["rev-list", "--count", ...revs])).trim());
+  // not on GitHub yet: neither in the PR nor in its base (merging main in brings main's commits, which are there)
+  const ahead = headSha === prHead ? 0 : await count(headSha, `^${prHead}`, `^${prefix}/base`);
+  const behind = headSha === prHead ? 0 : await count(`${headSha}..${prHead}`);
+  const res = { headSha, prHead, localHead, ahead, behind, diverged, info };
   const wt = gitFor(workdir);
   const cur = await wt.revParse("HEAD");
-  if (cur === headSha) return { moved: false, headSha, info };
+  if (cur === headSha) return { moved: false, ...res };
   if (!(await wt.isClean())) {
-    throw new Error("The PR has new commits, but the review worktree has local (agent) edits. Commit or discard them first.");
+    throw new Error("The PR branch has new commits, but the review worktree has local (agent) edits. Commit or discard them first.");
   }
   await wt.run(["checkout", "--detach", headSha]);
-  return { moved: true, headSha, info };
+  return { moved: true, ...res };
 }

@@ -1,10 +1,12 @@
 import { useEffect } from "react";
-import { getState, gotoRevision, openReview, setCompare, setState, setWs, useStore } from "../store";
+import { cycleProvChips, getState, gotoRevision, openReview, setCompare, setState, setWs, useStore } from "../store";
 import { DiffView } from "./DiffView";
 import { FileTree } from "./FileTree";
 import { Panel } from "./Panel";
 import { Resizer, clampWidth } from "./Resizer";
+import { attrShort } from "./Session";
 import { formatKey } from "../commands";
+import { openNextSteps, useNextSteps } from "./NextSteps";
 
 export function ReviewScreen({ id }: { id: number }) {
   useEffect(() => {
@@ -33,6 +35,7 @@ export function ReviewScreen({ id }: { id: number }) {
     <div className="screen">
       <TopBar />
       <NewRevisionBanner />
+      <HighlightBanner />
       <div className="main">
         {sidebar && <FileTree />}
         {sidebar && <Resizer which="sidebar" />}
@@ -51,6 +54,10 @@ function TopBar() {
   const compare = useStore((s) => s.compare);
   const ws = useStore((s) => s.ws);
   const hide = useStore((s) => s.hideReviewed);
+  const next = useNextSteps();
+  const showProv = useStore((s) => s.showProv);
+  const chips = useStore((s) => s.provChips);
+  const hasProv = useStore((s) => (s.sessions?.sessions.length ?? 0) > 0 || Object.keys(s.provAttrs).length > 0);
   const progress = useStore((s) => s.progress);
   const jobs = useStore((s) => s.jobs);
   const running = [...jobs.values()].filter((j) => j.status === "running" || j.status === "queued").length;
@@ -94,7 +101,21 @@ function TopBar() {
       <button className={`mini ${hide ? "on" : ""}`} onClick={() => setState({ hideReviewed: !hide })} title="Show only what still needs review (H)">
         {hide ? "◉ to-do only" : "○ to-do only"}
       </button>
+      {hasProv && (
+        <button
+          className={`mini ${showProv && chips !== "off" ? "on" : ""}`}
+          onClick={cycleProvChips}
+          title={`Turn chips on the lines (which session turn wrote them): full labels → short → hidden. The gutter stripe stays. (${formatKey("Shift+O")})`}
+        >
+          {!showProv || chips === "off" ? "T off" : chips === "short" ? "T26" : "T26 · …"}
+        </button>
+      )}
       <span className="spacer" />
+      {next.label && (
+        <button className={`mini next-btn ${next.step === "wait" ? "" : "primary"}`} onClick={openNextSteps} title="What to do now that you have reviewed (Overview → Next steps)">
+          {next.step === "wait" && next.target?.busy ? <span className="spinner" /> : null} {next.label} ▸
+        </button>
+      )}
       {running > 0 && (
         <button className="mini" onClick={() => setState({ panel: "activity" })} title="Agent activity">
           <span className="spinner" /> {running} agent{running > 1 ? "s" : ""} working
@@ -137,6 +158,22 @@ function NewRevisionBanner() {
       </button>
       <button className="mini ghost" onClick={() => setState({ newRevision: null })}>
         ✕
+      </button>
+    </div>
+  );
+}
+
+/** Highlight mode dims every line not written by one turn: say so, and make it obvious how to leave it. */
+function HighlightBanner() {
+  const key = useStore((s) => s.turnFocus);
+  const attr = useStore((s) => (s.turnFocus ? s.provAttrs[s.turnFocus] : undefined));
+  if (!key) return null;
+  return (
+    <div className="banner hl-banner">
+      <b>Highlighting the lines from {attr ? attrShort(attr) : "one turn"}</b>
+      <span className="muted">everything else is dimmed</span>
+      <button className="mini primary" onClick={() => setState({ turnFocus: null })}>
+        Show all <kbd>Esc</kbd>
       </button>
     </div>
   );

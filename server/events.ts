@@ -5,7 +5,10 @@ export type ReviewEvent =
   | { type: "job"; reviewId: number; job: unknown }
   | { type: "job-activity"; reviewId: number; jobId: number; line: string }
   | { type: "thread"; reviewId: number; threadId: number }
-  | { type: "marks"; reviewId: number; paths: string[] };
+  | { type: "marks"; reviewId: number; paths: string[] }
+  | { type: "review"; reviewId: number }
+  /** a linked session wrote to its transcript (new turn, turn ended), or links/prefs changed */
+  | { type: "sessions"; reviewId: number; turn?: { key: string; ended: boolean } };
 
 type Listener = (e: ReviewEvent) => void;
 const listeners = new Map<number, Set<Listener>>();

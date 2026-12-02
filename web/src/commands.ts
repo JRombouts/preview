@@ -1,6 +1,7 @@
 // Every action is a command: it has an id, a title, optional keybindings, and shows up in the command palette.
 // The keyboard handler and the palette are both driven from this single registry.
 
+import { copyText } from "./clipboard";
 import {
   getState,
   gotoRevision,
@@ -12,8 +13,13 @@ import {
   setWs,
   toast,
   toggleReviewed,
+  openAttr,
+  provAt,
+  toggleProv,
+  cycleProvChips,
 } from "./store";
 import { DEFAULT_WIDTHS } from "./components/Resizer";
+import { jumpToMine } from "./components/NextSteps";
 import { actionTarget, activateRow, currentFile, gotoFile, moveCursor, nav, nextBlock, nextFile, nextUnreviewed, setCursor } from "./nav";
 
 export interface Command {
@@ -30,6 +36,30 @@ export interface Command {
 }
 
 const inReview = () => getState().reviewId !== null;
+
+/** "Why is this here?": the provenance of the cursor line (or the nearest added line of its block). */
+function whyHere() {
+  const s = getState();
+  const i = s.cursor ? nav.index.get(s.cursor) : undefined;
+  if (i === undefined) return;
+  const r0 = nav.rows[i];
+  const lineAt = (j: number) => {
+    const r = nav.rows[j];
+    return r && r.t === "line" && r.kind === "add" ? provAt(s.prov.get(r.path), r.n)?.[0] : undefined;
+  };
+  let key = lineAt(i);
+  if (!key && r0?.t === "line" && r0.block >= 0) {
+    for (let d = 1; d < 400 && !key; d++) {
+      for (const j of [i + d, i - d]) {
+        const r = nav.rows[j];
+        if (r && r.t === "line" && r.block === r0.block && r.path === r0.path) key = key ?? lineAt(j);
+      }
+    }
+  }
+  if (!s.showProv) toggleProv();
+  if (key) openAttr(key);
+  else toast(s.sessions?.sessions.length ? "No record of where this line came from" : "No Claude Code session is linked to this review", "info");
+}
 
 function toggleSet(key: "collapsed" | "fullContext" | "expandedForced", path: string) {
   const s = getState();
@@ -128,6 +158,22 @@ export const commands: Command[] = [
     run: () => jumpThread(-1),
     when: inReview,
   },
+  {
+    id: "next-mine",
+    title: "Next thread that needs you (to decide, to check, to answer on GitHub)",
+    section: "Navigate",
+    keys: ["m"],
+    run: () => jumpToMine(1),
+    when: inReview,
+  },
+  {
+    id: "prev-mine",
+    title: "Previous thread that needs you",
+    section: "Navigate",
+    keys: ["Shift+M"],
+    run: () => jumpToMine(-1),
+    when: inReview,
+  },
 
   // ---- Review
   { id: "mark", title: "Mark change / selection reviewed (toggle) and advance", section: "Review", keys: ["r", "Space"], run: markAndAdvance, when: inReview },
@@ -195,8 +241,8 @@ export const commands: Command[] = [
       const { comment } = actionTarget();
       if (!comment?.path) return;
       const ref = comment.lineStart ? `${comment.path}:${comment.lineStart}${comment.lineEnd !== comment.lineStart ? "-" + comment.lineEnd : ""}` : comment.path;
-      await navigator.clipboard?.writeText(ref).catch(() => {});
-      toast(`Copied ${ref}`);
+      if (await copyText(ref)) toast(`Copied ${ref}`);
+      else toast(`Couldn't copy ${ref}: the browser refused`, "error");
     },
     when: inReview,
   },
@@ -290,6 +336,40 @@ export const commands: Command[] = [
     when: inReview,
   },
   {
+    id: "why",
+    title: "Why is this line here? (the session turn that wrote it)",
+    section: "Comment & ask",
+    keys: ["s"],
+    run: whyHere,
+    when: inReview,
+  },
+  {
+    id: "prov-chips",
+    title: "Turn chips on the lines: full labels / short (T26) / hidden",
+    section: "View",
+    keys: ["Shift+O"],
+    run: cycleProvChips,
+    when: inReview,
+  },
+  {
+    id: "toggle-prov",
+    title: "Show where each change came from (provenance stripe and chips) on/off",
+    section: "View",
+    run: toggleProv,
+    when: inReview,
+  },
+  {
+    id: "panel-session",
+    title: "Show the authoring session (turns, requests, replies)",
+    section: "View",
+    keys: ["g s"],
+    run: () => {
+      savePref("panel", "session");
+      setState({ panel: "session" });
+    },
+    when: inReview,
+  },
+  {
     id: "panel-activity",
     title: "Show agent activity",
     section: "View",
@@ -364,10 +444,11 @@ export const commands: Command[] = [
   { id: "refresh", title: "Snapshot working tree now", section: "Revisions", keys: ["Shift+S"], run: () => refreshNow(false), when: inReview },
   {
     id: "sync-github",
-    title: "Sync pull request from GitHub",
+    title: "Sync with GitHub (new commits, the pull request, comments)",
     section: "Revisions",
+    keys: ["g p"],
     run: () => refreshNow(true),
-    when: () => getState().review?.source === "github",
+    when: () => !!getState().review?.gh_slug,
   },
 
   // ---- General
@@ -392,6 +473,7 @@ export const commands: Command[] = [
       if (s.palette.open) setState({ palette: { ...s.palette, open: false } });
       else if (s.help) setState({ help: false });
       else if (s.composer) setState({ composer: null });
+      else if (s.turnFocus) setState({ turnFocus: null });
       else if (s.anchor) setState({ anchor: null });
       else (document.activeElement as HTMLElement | null)?.blur?.();
     },

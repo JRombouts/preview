@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Markdown } from "./Markdown";
-import { ComposerTarget, gotoRevision, reply, setCompare, setState, setThreadStatus, submitComment, useStore } from "../store";
+import { ComposerTarget, deliveredToTarget, discardDraft, gotoRevision, postDraft, reply, setCompare, setGhNoReply, setState, setThreadStatus, submitComment, useStore } from "../store";
 import { api } from "../api";
-import type { Agent, Job, Thread } from "../types";
+import type { Agent, Comment, Job, Thread } from "../types";
 import { gotoFile } from "../nav";
+import { forSession, isSessionAuthor, sessionAnsweredLast, unansweredOnGithub } from "../../../server/handoff";
 
 function ago(t: number) {
   const s = Math.round((Date.now() - t) / 1000);
@@ -13,8 +14,31 @@ function ago(t: number) {
   return new Date(t).toLocaleDateString();
 }
 
-export function AgentChip({ id, agents }: { id: string; agents: Agent[] }) {
-  if (id === "me") return <span className="author me">you</span>;
+export function AgentChip({ id, agents, url }: { id: string; agents: Agent[]; url?: string | null }) {
+  if (id === "me")
+    return url ? (
+      <span className="author me">
+        you{" "}
+        <a className="gh-tag" href={url} target="_blank" rel="noreferrer" title="Posted on GitHub: open it there">
+          on GitHub ↗
+        </a>
+      </span>
+    ) : (
+      <span className="author me">you</span>
+    );
+  if (id.startsWith("github:"))
+    return (
+      <span className="author gh">
+        {id.slice(7)}{" "}
+        {url ? (
+          <a className="gh-tag" href={url} target="_blank" rel="noreferrer" title="Open on GitHub">
+            GitHub ↗
+          </a>
+        ) : (
+          <span className="gh-tag">GitHub</span>
+        )}
+      </span>
+    );
   const a = agents.find((x) => x.id === id);
   return (
     <span className="author agent" style={{ ["--agent" as string]: a?.color ?? "var(--accent)" }}>
@@ -74,25 +98,186 @@ function JobStatus({ job }: { job: Job }) {
   );
 }
 
-export function ThreadView({ thread, compact = false }: { thread: Thread; compact?: boolean }) {
+/** Whether a comment goes to the developer's own session, and whether it has been delivered. */
+function SessionRoute({ thread, c }: { thread: Thread; c: Thread["comments"][number] }) {
+  const agents = useStore((s) => s.agents);
+  const sessions = useStore((s) => s.sessions);
+  const linked = sessions?.sessions ?? [];
+  if (!linked.length || thread.status !== "open") return null;
+  const target = linked.find((x) => x.current) ?? linked[0];
+  const text = forSession(c.author, c.body, agents.map((a) => a.id), !!c.url);
+  if (text) {
+    const delivered = deliveredToTarget(sessions) >= c.id;
+    return (
+      <div className={`route small ${delivered ? "done" : ""}`} title={delivered ? "Your session has received this" : "Your session gets this with its next prompt (hook) or when it reads the review (MCP)"}>
+        {delivered ? "✓ delivered to" : "→ queued for"} your session «{target.title}»{c.author !== "me" ? " (hand-off)" : ""}
+      </div>
+    );
+  }
+  const later = thread.comments.filter((x) => x.id > c.id);
+  // a GitHub reviewer's comment: one click to hand it to the session, quoted (it does not go there by itself)
+  if (c.author.startsWith("github:")) {
+    const pending = pendingGithub(thread, sessions?.prefs.ghLogin);
+    if (!pending.length || pending[pending.length - 1].id !== c.id) return null; // once, under the last one
+    return (
+      <button className="mini route-btn" title="Ask your session to address this comment (quoted)" onClick={() => void reply(thread.id, githubHandoff(pending))}>
+        Send to your session «{target.title}»
+      </button>
+    );
+  }
+  // an agent's answer without a hand-off: one click to send what it proposed
+  if (c.author !== "me" && !isSessionAuthor(c.author) && !later.some((x) => x.author === "me" || isSessionAuthor(x.author))) {
+    return (
+      <button className="mini route-btn" title="Ask your session to make the change proposed here" onClick={() => void reply(thread.id, "@session Please make the change proposed above.")}>
+        Send to your session «{target.title}»
+      </button>
+    );
+  }
+  return null;
+}
+
+/** A review's summary on GitHub ("Review done", "Approved"): context, not an item to act on by default. */
+export const isReviewSummary = (c: Comment) => /#pullrequestreview-\d+$/.test(c.url ?? "");
+
+/**
+ * GitHub comments in an open thread that the reviewer has not acted on yet (none after the reviewer's last word),
+ * leaving out the reviewer's own comments there (`me`: their GitHub login).
+ */
+export function pendingGithub(thread: Thread, me?: string): Comment[] {
+  if (thread.status !== "open") return [];
+  const lastMine = Math.max(0, ...thread.comments.filter((c) => c.author === "me" || (me && c.author === `github:${me}`)).map((c) => c.id));
+  return thread.comments.filter((c) => c.id > lastMine && c.author.startsWith("github:") && c.author !== `github:${me}`);
+}
+
+/** The reviewer's hand-off of GitHub comments to the session: self-contained (the comments are quoted). */
+export function githubHandoff(cs: Comment[]): string {
+  const who = [...new Set(cs.map((c) => "@" + c.author.slice(7)))].join(", ");
+  const quote = (b: string) =>
+    b
+      .trim()
+      .split("\n")
+      .map((l) => "> " + l)
+      .join("\n");
+  return `@session Please address ${cs.length === 1 ? "this review comment" : "these review comments"} from ${who} (GitHub):\n\n${cs.map((c) => quote(c.body)).join("\n>\n")}\n\nThen propose your reply to ${who} with draft_github_reply (I post it).`;
+}
+
+/** The reviewer has replied on GitHub since the session's draft was written: posting it would be a second reply. */
+export function draftStale(thread: Thread, ghLogin?: string | null): boolean {
+  const d = thread.github_draft;
+  if (!d) return false;
+  return thread.comments.some((c) => ((c.author === "me" && !!c.url) || (!!ghLogin && c.author === `github:${ghLogin}`)) && c.created_at > d.updated_at);
+}
+
+/** The session's proposed reply for GitHub, exactly as it would be posted: post it, edit it, or discard it. */
+function GithubDraft({ thread, onEdit }: { thread: Thread; onEdit: () => void }) {
+  const d = thread.github_draft!;
+  const login = useStore((s) => s.sessions?.prefs.ghLogin) ?? null;
+  const [source, setSource] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const stale = draftStale(thread, login);
+  const run = async (f: () => Promise<void>) => {
+    setBusy(true);
+    try {
+      await f();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className={`gh-draft ${stale ? "stale" : ""}`}>
+      <div className="gh-draft-head">
+        <span className="tag">draft for GitHub</span>
+        <span className="muted small">
+          by {d.author === "session" || d.author === "agent" ? "your session" : "@" + d.author} · {ago(d.updated_at)} · not posted
+        </span>
+        <span className="spacer" />
+        <button className="mini ghost" title={source ? "Show it as GitHub renders it" : "Show the exact text that would be posted"} onClick={() => setSource(!source)}>
+          {source ? "Preview" : "Source"}
+        </button>
+      </div>
+      <div className="muted small">
+        {d.inline ? "A reply in this comment's thread on GitHub" : "A new comment on the pull request's conversation (GitHub has no replies there), quoting what it answers"}
+        {login ? `, as @${login}` : ""}, exactly this:
+      </div>
+      {stale && <div className="err small">You have replied on GitHub since your session wrote this: posting it would be a second reply.</div>}
+      <div className="gh-draft-body">{source ? <pre className="gh-draft-src">{d.text}</pre> : <Markdown text={d.text} breaks />}</div>
+      <div className="gh-draft-foot">
+        <span className="spacer" />
+        <button className="mini ghost" disabled={busy} title="Drop the draft (your session can propose another)" onClick={() => void run(() => discardDraft(thread.id))}>
+          Discard
+        </button>
+        <button className="mini" disabled={busy} title="Change it before posting (posted exactly as you leave it)" onClick={onEdit}>
+          Edit…
+        </button>
+        <button className={`mini ${stale ? "" : "primary"}`} disabled={busy} title="Post exactly the text shown, as yourself" onClick={() => void run(() => postDraft(thread.id, d.text))}>
+          {busy ? "Posting…" : stale ? "Post anyway" : `Post on GitHub${login ? ` as @${login}` : ""}`}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** The last "Go to" request handled: each scrolls one view, once (not again when a thread remounts). */
+let focusHandled = 0;
+
+/** `where`: the view this copy of the thread is in, for "Go to" requests aimed at it. */
+export function ThreadView({ thread, compact = false, where: place }: { thread: Thread; compact?: boolean; where?: "diff" | "threads" }) {
   const agents = useStore((s) => s.agents);
   const jobs = useStore((s) => s.jobs);
   const [replying, setReplying] = useState(false);
-  const [collapsed, setCollapsed] = useState(thread.status === "resolved");
-  useEffect(() => setCollapsed(thread.status === "resolved"), [thread.status]);
+  // resolved threads fold, unless the session has drafted a reply for GitHub in them
+  const drafted = !!thread.github_draft;
+  const [collapsed, setCollapsed] = useState(thread.status === "resolved" && !drafted);
+  useEffect(() => setCollapsed(thread.status === "resolved" && !drafted), [thread.status, drafted]);
+  const [editingDraft, setEditingDraft] = useState(false);
+  // "Go to" from Next steps: scroll this thread fully into view and flash it
+  const box = useRef<HTMLDivElement>(null);
+  const focus = useStore((s) => (s.focusThread?.id === thread.id && s.focusThread.where === place ? s.focusThread : null));
+  const [flash, setFlash] = useState(false);
+  useEffect(() => {
+    if (!focus || focus.nonce === focusHandled || Date.now() - focus.nonce > 3000) return;
+    setCollapsed(false);
+    setFlash(true);
+    let settle = 0;
+    const raf = requestAnimationFrame(() => {
+      focusHandled = focus.nonce;
+      box.current?.scrollIntoView({ block: "start" });
+      // once more after the rows around it have been measured (a file that just loaded shifts it)
+      settle = window.setTimeout(() => box.current?.isConnected && box.current.scrollIntoView({ block: "start" }), 250);
+    });
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(settle);
+    };
+  }, [focus?.nonce]);
+  useEffect(() => {
+    if (!flash) return;
+    const t = setTimeout(() => setFlash(false), 1800);
+    return () => clearTimeout(t);
+  }, [flash]);
   const threadJobs = thread.jobs.map((j) => jobs.get(j.id)).filter(Boolean) as Job[];
-  const lastAgent = [...thread.comments].reverse().find((c) => c.author !== "me")?.author;
+  // the session answered last: the reviewer checks it, then resolves, or replies to the session (not to an agent)
+  const sessionAnswered = thread.status === "open" && sessionAnsweredLast(thread, agents.map((a) => a.id));
+  const lastAgent = sessionAnswered ? undefined : [...thread.comments].reverse().find((c) => c.author !== "me" && !isSessionAuthor(c.author) && !c.author.startsWith("github:"))?.author;
+  const sessions = useStore((s) => s.sessions);
+  const fromGithub = thread.comments.some((c) => c.author.startsWith("github:"));
+  // resolved here, but the colleague on GitHub has had no reply there yet
+  const answerOnGithub =
+    thread.status === "resolved" && !(sessions?.prefs.ghNoReply ?? []).includes(thread.id) && unansweredOnGithub(thread, sessions?.prefs.ghLogin);
+  const [githubFirst, setGithubFirst] = useState(false);
 
   const where = thread.path ? `${thread.path}${thread.line_start ? `:${thread.anchor?.lineStart ?? thread.line_start}` : ""}` : "change set";
   return (
-    <div className={`thread ${thread.status} ${thread.kind}`} onClick={(e) => e.stopPropagation()}>
+    <div ref={box} className={`thread ${thread.status} ${thread.kind} ${flash ? "flash" : ""}`} onClick={(e) => e.stopPropagation()}>
       <div className="thread-head">
         <button className="mini ghost" onClick={() => setCollapsed(!collapsed)} title={collapsed ? "Expand" : "Collapse"}>
           {collapsed ? "▸" : "▾"}
         </button>
         {compact && thread.path && (
-          <a className="where" onClick={() => gotoFile(thread.anchor?.path ?? thread.path!, thread.anchor?.line, thread.anchor?.side)}>
-            {where}
+          <a className="where" title={where} onClick={() => gotoFile(thread.anchor?.path ?? thread.path!, thread.anchor?.line, thread.anchor?.side)}>
+            {/* the file and line always show; a long directory gives way */}
+            <span className="wd">{where.slice(0, where.lastIndexOf("/", where.indexOf(":") >>> 0) + 1)}</span>
+            <span className="wf">{where.slice(where.lastIndexOf("/", where.indexOf(":") >>> 0) + 1)}</span>
           </a>
         )}
         {thread.kind === "explain" && <span className="tag">explain</span>}
@@ -100,9 +285,36 @@ export function ThreadView({ thread, compact = false }: { thread: Thread; compac
         <span className="muted">r{thread.rev_seq}</span>
         {collapsed && <span className="muted ellipsis">{thread.comments[thread.comments.length - 1]?.body.slice(0, 80)}</span>}
         <span className="spacer" />
+        {drafted && collapsed && (
+          <span className="tag" title="Your session has drafted a reply for GitHub: expand to see it">
+            draft for GitHub
+          </span>
+        )}
+        {answerOnGithub && !drafted && (
+          <>
+            <button className="mini ghost" title="The GitHub comment needs no reply there" onClick={() => void setGhNoReply(thread.id, true)}>
+              No reply needed
+            </button>
+            <button
+              className="mini primary"
+              title="Reply to the comment on GitHub (as yourself)"
+              onClick={() => {
+                setCollapsed(false);
+                setGithubFirst(true);
+                setReplying(true);
+              }}
+            >
+              Answer on GitHub
+            </button>
+          </>
+        )}
         {thread.status === "open" ? (
-          <button className="mini" onClick={() => void setThreadStatus(thread.id, "resolved")}>
-            Resolve
+          <button
+            className={`mini ${sessionAnswered ? "primary" : ""}`}
+            title={sessionAnswered ? "Your session says this is done: resolve it once you've checked the change" : undefined}
+            onClick={() => void setThreadStatus(thread.id, "resolved")}
+          >
+            {sessionAnswered ? "Checked: resolve" : "Resolve"}
           </button>
         ) : (
           <button className="mini" onClick={() => void setThreadStatus(thread.id, "open")}>
@@ -114,30 +326,56 @@ export function ThreadView({ thread, compact = false }: { thread: Thread; compac
         <>
           {thread.outdated && thread.excerpt && <pre className="excerpt">{thread.excerpt}</pre>}
           {thread.comments.map((c) => (
-            <div key={c.id} className={`comment ${c.author === "me" ? "mine" : "bot"}`}>
+            <div key={c.id} className={`comment ${c.author === "me" ? "mine" : c.author.startsWith("github:") ? "gh" : "bot"}`}>
               <div className="comment-head">
-                <AgentChip id={c.author} agents={agents} />
+                <AgentChip id={c.author} agents={agents} url={c.url} />
                 <span className="muted">{ago(c.created_at)}</span>
               </div>
-              {c.author === "me" && thread.kind === "explain" ? <div className="muted small">{c.body.replace(/^@\S+\s+/, "").slice(0, 160)}…</div> : <Markdown text={c.body} />}
+              {c.author === "me" && thread.kind === "explain" ? (
+                <div className="muted small">{c.body.replace(/^@\S+\s+/, "").slice(0, 160)}…</div>
+              ) : (
+                <Markdown text={c.body} breaks={!!c.url} />
+              )}
+              <SessionRoute thread={thread} c={c} />
             </div>
           ))}
           {threadJobs.map((j) => (
             <JobStatus key={j.id} job={j} />
           ))}
+          {thread.github_draft &&
+            (editingDraft ? (
+              <Composer
+                target={null}
+                hint="Your session's draft for GitHub: posted exactly as you leave it (untick to send it to your session as a comment instead)"
+                initial={thread.github_draft.text}
+                github={{ login: sessions?.prefs.ghLogin ?? null, checked: true }}
+                onCancel={() => setEditingDraft(false)}
+                onSubmit={async (body, mode, github) => {
+                  await reply(thread.id, body, mode, github, github ? { verbatim: true, replacesDraft: thread.github_draft!.text } : {});
+                  setEditingDraft(false);
+                }}
+              />
+            ) : (
+              <GithubDraft thread={thread} onEdit={() => setEditingDraft(true)} />
+            ))}
           {replying ? (
             <Composer
               target={null}
               initial={lastAgent ? `@${lastAgent} ` : ""}
-              onCancel={() => setReplying(false)}
-              onSubmit={async (body, mode) => {
-                await reply(thread.id, body, mode);
+              github={fromGithub ? { login: sessions?.prefs.ghLogin ?? null, checked: githubFirst } : undefined}
+              onCancel={() => {
                 setReplying(false);
+                setGithubFirst(false);
+              }}
+              onSubmit={async (body, mode, github) => {
+                await reply(thread.id, body, mode, github);
+                setReplying(false);
+                setGithubFirst(false);
               }}
             />
           ) : (
             <button className="reply-btn" onClick={() => setReplying(true)}>
-              Reply{lastAgent ? ` (@${lastAgent} to follow up)` : ""}…
+              Reply{lastAgent ? ` (@${lastAgent} to follow up)` : sessionAnswered ? " (back to your session)" : ""}…{fromGithub ? " (here, or also on GitHub)" : ""}
             </button>
           )}
         </>
@@ -151,15 +389,33 @@ export function Composer({
   initial = "",
   onSubmit,
   onCancel,
+  github,
+  hint,
 }: {
   target: ComposerTarget | null;
   initial?: string;
-  onSubmit?: (body: string, mode?: string) => Promise<void>;
+  /** a line above the text box, saying what this is */
+  hint?: string;
+  onSubmit?: (body: string, mode?: string, github?: boolean) => Promise<void>;
   onCancel?: () => void;
+  /** the thread came from GitHub: the reply may also be posted there (as `login`; `checked`: ticked to start with) */
+  github?: { login: string | null; checked?: boolean };
 }) {
-  const agents = useStore((s) => s.agents);
+  const realAgents = useStore((s) => s.agents);
+  const sessions = useStore((s) => s.sessions);
+  const linked = sessions?.sessions ?? [];
+  const author = linked.find((x) => x.current) ?? linked[0];
+  // "@session" addresses the developer's own Claude Code session: delivered to it, not run here.
+  const agents = useMemo(
+    () =>
+      author
+        ? [...realAgents, { id: "session", label: `your session «${author.title}» (gets it on its next prompt / via MCP)`, type: "session", canEdit: false, canExec: false, available: true }]
+        : realAgents,
+    [realAgents, author],
+  );
   const [text, setText] = useState(initial);
   const [readOnly, setReadOnly] = useState(false);
+  const [toGithub, setToGithub] = useState(!!github?.checked);
   const [busy, setBusy] = useState(false);
   const [mentionIdx, setMentionIdx] = useState(0);
   const ta = useRef<HTMLTextAreaElement>(null);
@@ -180,13 +436,20 @@ export function Composer({
     return list.length ? { q, list, start: pos - m[2].length } : null;
   }, [text, agents]);
 
-  const mentioned = agents.filter((a) => new RegExp(`(^|[^\\w])@${a.id}\\b`, "i").test(text));
+  // quoted lines are someone else's words: they mention no one (as on the server)
+  const own = text
+    .split("\n")
+    .filter((l) => !/^\s*>/.test(l))
+    .join("\n");
+  const mentioned = agents.filter((a) => new RegExp(`(^|[^\\w])@${a.id}\\b`, "i").test(own));
+  const posting = !!github && toGithub;
+  const blocked = posting && mentioned.length > 0;
 
   const submit = async () => {
-    if (!text.trim() || busy) return;
+    if (!text.trim() || busy || blocked) return;
     setBusy(true);
     try {
-      if (onSubmit) await onSubmit(text, readOnly ? "read" : undefined);
+      if (onSubmit) await onSubmit(text, readOnly ? "read" : undefined, posting);
       else if (target) await submitComment(target, text, readOnly ? "read" : undefined);
       setText("");
     } finally {
@@ -207,6 +470,7 @@ export function Composer({
   return (
     <div className="composer" onClick={(e) => e.stopPropagation()}>
       {label && <div className="muted small">Comment on {label}</div>}
+      {hint && <div className="muted small">{hint}</div>}
       <textarea
         ref={ta}
         value={text}
@@ -254,12 +518,24 @@ export function Composer({
             <input type="checkbox" checked={!readOnly} onChange={(e) => setReadOnly(!e.target.checked)} /> agents may edit files
           </label>
         )}
-        {mentioned.length > 0 && <span className="muted small">→ {mentioned.map((a) => "@" + a.id).join(", ")}</span>}
+        {github && (
+          <label className="small" title="Post this reply on the pull request on GitHub too (it is not sent to your session)">
+            <input type="checkbox" checked={toGithub} onChange={(e) => setToGithub(e.target.checked)} /> also post on GitHub{github.login ? ` as @${github.login}` : ""}
+          </label>
+        )}
+        {blocked && <span className="err small">remove {mentioned.map((a) => "@" + a.id).join(", ")} to post on GitHub</span>}
+        {posting && !blocked && text.trim() && <span className="muted small">→ GitHub (not your session)</span>}
+        {!posting && mentioned.length === 0 && author && text.trim() && <span className="muted small">→ your session «{author.title}» (queued; @claude to ask here instead)</span>}
+        {!posting && mentioned.length > 0 && (
+          <span className="muted small" title={author && sessions?.prefs.author !== "off" && mentioned.some((a) => a.id === "claude") ? "@claude answers with the authoring session's context (see the Session tab)" : undefined}>
+            → {mentioned.map((a) => (a.id === "session" ? "your session (queued)" : a.id === "claude" && author && sessions?.prefs.author !== "off" ? "@claude ↳ session context" : "@" + a.id)).join(", ")}
+          </span>
+        )}
         <span className="spacer" />
         <span className="muted small">⌘/Ctrl+Enter to send · Esc to cancel</span>
         <button onClick={() => (onCancel ? onCancel() : setState({ composer: null }))}>Cancel</button>
-        <button className="primary" disabled={!text.trim() || busy} onClick={() => void submit()}>
-          {mentioned.length ? "Send" : "Comment"}
+        <button className="primary" disabled={!text.trim() || busy || blocked} onClick={() => void submit()}>
+          {posting ? "Post on GitHub" : mentioned.length ? "Send" : "Comment"}
         </button>
       </div>
     </div>

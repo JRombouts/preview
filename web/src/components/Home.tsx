@@ -70,7 +70,7 @@ export function Home() {
       <div className="rlist">
         {reviews?.map((r) => (
           <a key={r.id} className="ritem" href={`#/r/${r.id}`}>
-            <span className={`tag ${r.source}`}>{r.source === "github" ? `PR #${r.pr_number}` : "local"}</span>
+            <span className={`tag ${r.source}`}>{r.pr_number ? `PR #${r.pr_number}` : "local"}</span>
             <span className="rtitle ellipsis">{r.title}</span>
             <span className="spacer" />
             <span className="small muted">

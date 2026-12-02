@@ -24,11 +24,17 @@ import {
   overallProgress,
   revisions,
   setThreadStatus,
+  replyInThread,
   snapshot,
   syncGithub,
   threadsFor,
 } from "./reviews.ts";
 import { exec } from "./db.ts";
+import { provenanceFor, reviewPrefs, sessionsDTO, setReviewPrefs, setSessionState, turnDetail } from "./authoring.ts";
+import { invalidateReviewSessions } from "./provenance.ts";
+import { repoMap } from "./repomap.ts";
+import { discardGithubDraft, postGithubDraft, postGithubReply, proposeGithubReply, threadOfGithubComment } from "./ghcomments.ts";
+import { ackInbox, deliveredBy, inbox, markPatchesApplied, pendingPatches, reviewsFor } from "./inbox.ts";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { whoisLogin } from "./tailscale.ts";
 
@@ -36,6 +42,11 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DIST = path.join(ROOT, "dist");
 
 const num = (v: string | undefined | null) => (v == null || v === "" ? null : Number(v));
+/** File extensions the diff previews as images (web/src/rows.ts IMAGE_EXT), and the type they are served as. */
+const IMAGE_TYPES: Record<string, string> = {
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif",
+  bmp: "image/bmp", ico: "image/x-icon", svg: "image/svg+xml",
+};
 const bool = (v: string | undefined | null) => v === "1" || v === "true";
 
 export interface AppOptions {
@@ -70,6 +81,9 @@ export function createApp(opts: AppOptions = {}) {
       if (c.req.header("x-review") !== "1") return c.text("missing x-review header", 403);
     }
     await next();
+    // failed actions are worth a line in the server log (diagnosing "it said failed" after the fact)
+    if (c.req.path.startsWith("/api/") && (c.res.status >= 500 || (c.res.status >= 400 && c.req.method !== "GET")))
+      console.error(`[review] ${new Date().toISOString()} ${c.req.method} ${c.req.path} → ${c.res.status}${opts.remote ? " (tailnet)" : ""}`);
   });
 
   app.onError((err, c) => {
@@ -92,8 +106,24 @@ export function createApp(opts: AppOptions = {}) {
   app.post("/api/reviews/:id/refresh", async (c) => {
     const r = getReview(Number(c.req.param("id")));
     const body = await c.req.json().catch(() => ({}));
-    const res = body.github ? await syncGithub(r) : await snapshot(r, body.cause ?? "refresh");
-    return c.json({ seq: res.revision.seq, created: res.created });
+    const cause = typeof body.cause === "string" ? body.cause.slice(0, 200) : undefined;
+    const t0 = Date.now();
+    const via = opts.remote ? "(tailnet)" : "(local)";
+    let gone = false;
+    c.req.raw.signal?.addEventListener("abort", () => {
+      gone = true;
+      console.error(`[review] ${new Date().toISOString()} refresh #${r.id}${body.github ? " (github)" : ""}: client went away after ${Date.now() - t0} ms ${via}`);
+    });
+    try {
+      const res = body.github ? await syncGithub(r, cause) : { ...(await snapshot(r, cause ?? "refresh")), comments: undefined, pr: undefined };
+      const pr = res.pr ? `, ${res.pr.ahead} ahead/${res.pr.behind} behind GitHub${res.pr.diverged ? " (diverged)" : ""}${res.pr.local ? "" : " (no local branch)"}` : "";
+      if (body.github || Date.now() - t0 > 3000)
+        console.error(`[review] ${new Date().toISOString()} refresh #${r.id}${body.github ? " (github)" : ""}: r${res.revision.seq}${res.created ? " new" : ""}${pr}, comments ${JSON.stringify(res.comments ?? null)}, ${Date.now() - t0} ms ${via}${gone ? " (client gone)" : ""}`);
+      return c.json({ seq: res.revision.seq, created: res.created, comments: res.comments ?? null, pr: res.pr ?? null });
+    } catch (e) {
+      console.error(`[review] ${new Date().toISOString()} refresh #${r.id}${body.github ? " (github)" : ""} failed after ${Date.now() - t0} ms ${via}: ${(e as Error).message}`);
+      throw e;
+    }
   });
 
   // ---- change set ------------------------------------------------------------------------------------
@@ -114,6 +144,103 @@ export function createApp(opts: AppOptions = {}) {
     const text = await gitFor(r.workdir).blobText(sha);
     if (text == null) return c.text("binary or missing", 404);
     return c.body(text, 200, { "content-type": "text/plain; charset=utf-8", "cache-control": "private, max-age=31536000, immutable" });
+  });
+  // Image previews. Only image types are ever served from here, and the CSP sandbox keeps an SVG from a change
+  // set (scripts, external loads) inert even when someone opens its URL directly as a page.
+  app.get("/api/reviews/:id/image/:sha", async (c) => {
+    const r = getReview(Number(c.req.param("id")));
+    const sha = c.req.param("sha");
+    const type = IMAGE_TYPES[(c.req.query("type") ?? "").toLowerCase()];
+    if (!/^[0-9a-f]{40,64}$/.test(sha)) throw new HttpError(400, "bad sha");
+    if (!type) throw new HttpError(400, "not an image type");
+    const buf = await gitFor(r.workdir).blobRaw(sha);
+    if (!buf) return c.text("missing", 404);
+    if (buf.length > 32 * 1024 * 1024) return c.text("too large to preview", 413);
+    return c.body(new Uint8Array(buf), 200, {
+      "content-type": type,
+      "cache-control": "private, max-age=31536000, immutable",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; sandbox",
+    });
+  });
+
+  // ---- authoring sessions & provenance -----------------------------------------------------------------
+  app.get("/api/reviews/:id/sessions", async (c) => {
+    const r = getReview(Number(c.req.param("id")));
+    return c.json({ ...(await sessionsDTO(r)), deliveredBy: deliveredBy(r.id) });
+  });
+  app.post("/api/reviews/:id/sessions/:sid", async (c) => {
+    const r = getReview(Number(c.req.param("id")));
+    const b = await c.req.json();
+    setSessionState(r, c.req.param("sid"), b.state === "pinned" || b.state === "hidden" ? b.state : null);
+    publish({ type: "sessions", reviewId: r.id });
+    return c.json({ ok: true });
+  });
+  app.post("/api/reviews/:id/prefs", async (c) => {
+    const r = getReview(Number(c.req.param("id")));
+    const b = await c.req.json();
+    const author = ["auto", "fork", "digest", "off"].includes(b.author) ? b.author : undefined;
+    const patch: Parameters<typeof setReviewPrefs>[1] = author ? { author } : {};
+    if (b.ghNoReply && Number.isInteger(b.ghNoReply.thread)) {
+      const ids = new Set(reviewPrefs(r).ghNoReply ?? []);
+      if (b.ghNoReply.on) ids.add(b.ghNoReply.thread);
+      else ids.delete(b.ghNoReply.thread);
+      patch.ghNoReply = [...ids];
+    }
+    const prefs = setReviewPrefs(r, patch);
+    invalidateReviewSessions(r.id);
+    publish({ type: "sessions", reviewId: r.id });
+    return c.json(prefs);
+  });
+  app.get("/api/reviews/:id/turns/:sid/:idx", async (c) => {
+    const r = getReview(Number(c.req.param("id")));
+    return c.json(await turnDetail(r, c.req.param("sid"), Number(c.req.param("idx"))));
+  });
+  app.post("/api/reviews/:id/provenance", async (c) => {
+    const r = getReview(Number(c.req.param("id")));
+    const b = await c.req.json();
+    return c.json(await provenanceFor(r, b.rev ?? null, Array.isArray(b.paths) ? b.paths.map(String) : []));
+  });
+
+  app.post("/api/reviews/:id/repomap", async (c) => {
+    const r = getReview(Number(c.req.param("id")));
+    const b = await c.req.json();
+    return c.json(await repoMap(r, b.rev ?? null, Array.isArray(b.paths) ? b.paths.map(String).slice(0, 20000) : []));
+  });
+
+  // ---- back-channel to the developer's main Claude Code session ----------------------------------------
+  app.post("/api/inbox", async (c) => {
+    const b = await c.req.json();
+    if (typeof b.cwd !== "string" || !b.cwd.startsWith("/")) throw new HttpError(400, "cwd (absolute path) required");
+    const session = typeof b.session === "string" && /^[0-9a-f-]{36}$/.test(b.session) ? b.session : null;
+    const res = await inbox(b.cwd, session);
+    if (b.ack) ackInbox(b.cwd, session, res.cursor);
+    // the back-channel is worth watching: what each session was offered
+    const items = res.reviews.map((x) => `#${x.id}:${x.threads.length}t/${x.patches.length}p`).join(" ");
+    if (items || b.ack) console.error(`[review] ${new Date().toISOString()} inbox ${session ?? "-"} ${b.cwd}: ${items || "nothing"}${b.ack ? " (acked)" : ""}`);
+    return c.json(res);
+  });
+  app.post("/api/inbox/ack", async (c) => {
+    const b = await c.req.json();
+    if (typeof b.cwd !== "string" || !b.cwd.startsWith("/") || typeof b.cursor !== "object" || !b.cursor) throw new HttpError(400, "cwd and cursor required");
+    const session = typeof b.session === "string" && /^[0-9a-f-]{36}$/.test(b.session) ? b.session : null;
+    for (const rid of Object.keys(b.cursor)) getReview(Number(rid));
+    ackInbox(b.cwd, session, b.cursor);
+    console.error(`[review] ${new Date().toISOString()} inbox ack ${session ?? "-"} ${b.cwd}: ${JSON.stringify(b.cursor)}`);
+    return c.json({ ok: true });
+  });
+  app.post("/api/resolve", async (c) => {
+    const b = await c.req.json();
+    if (typeof b.cwd !== "string" || !b.cwd.startsWith("/")) throw new HttpError(400, "cwd (absolute path) required");
+    const session = typeof b.session === "string" && /^[0-9a-f-]{36}$/.test(b.session) ? b.session : null;
+    return c.json((await reviewsFor(b.cwd, session, { wait: true })).map((r) => ({ id: r.id, title: r.title, workdir: r.workdir })));
+  });
+  app.get("/api/reviews/:id/agent-patches", async (c) => c.json(await pendingPatches(getReview(Number(c.req.param("id"))))));
+  app.post("/api/reviews/:id/agent-patches/applied", async (c) => {
+    const r = getReview(Number(c.req.param("id")));
+    const b = await c.req.json();
+    markPatchesApplied(r, Number(b.through));
+    return c.json({ ok: true });
   });
 
   // ---- marks -----------------------------------------------------------------------------------------
@@ -144,12 +271,46 @@ export function createApp(opts: AppOptions = {}) {
     const r = getReview(t.review_id);
     const b = await c.req.json();
     const author = typeof b.author === "string" && b.author.trim() ? b.author.trim().slice(0, 40) : "me";
-    const comment = addComment(t.id, author, String(b.body ?? ""));
-    if (b.resolve) setThreadStatus(t.id, "resolved");
-    else if (t.status === "resolved" && author === "me") setThreadStatus(t.id, "open");
+    if (b.github && author === "me") {
+      // the reviewer's reply, posted on GitHub (their choice, per reply); starts no agent
+      const replacesDraft = typeof b.replacesDraft === "string" ? b.replacesDraft : undefined;
+      const comment = await postGithubReply(r, t.id, String(b.body ?? ""), { verbatim: !!b.verbatim, replacesDraft });
+      return c.json({ comment, jobs: [] });
+    }
+    // `resolve` from anyone but the reviewer is ignored (older MCP servers still send it)
+    const comment = replyInThread(t, author, String(b.body ?? ""), !!b.resolve);
     const jobs = author === "me" ? dispatchMentions(r, t, comment, b.mode) : [];
     publish({ type: "thread", reviewId: r.id, threadId: t.id });
     return c.json({ comment, jobs });
+  });
+  // The developer's session proposes a reply for GitHub (by thread, or by the GitHub comment's id or URL). Only stored:
+  // the reviewer sees exactly what would be posted, and posts it themselves.
+  app.put("/api/github-drafts", async (c) => {
+    const b = await c.req.json();
+    let threadId = Number(b.thread_id) || null;
+    if (!threadId && b.github_comment != null) {
+      if (!b.review_id) throw new HttpError(400, "review_id is needed with github_comment");
+      threadId = threadOfGithubComment(Number(b.review_id), b.github_comment);
+      if (!threadId) throw new HttpError(404, `No thread of review ${b.review_id} has GitHub comment ${b.github_comment}`);
+    }
+    if (!threadId) throw new HttpError(400, "thread_id or github_comment is needed");
+    const t = getThread(threadId);
+    if (b.review_id && Number(b.review_id) !== t.review_id) throw new HttpError(400, `Thread ${threadId} belongs to review ${t.review_id}`);
+    const author = typeof b.author === "string" && b.author.trim() ? b.author.trim().slice(0, 40) : "session";
+    if (author === "me") throw new HttpError(400, "drafts are proposals for the reviewer, not the reviewer's own");
+    const res = proposeGithubReply(getReview(t.review_id), t.id, author, String(b.body ?? ""));
+    return c.json({ thread_id: t.id, ...res });
+  });
+  app.post("/api/threads/:tid/github-draft/post", async (c) => {
+    const t = getThread(Number(c.req.param("tid")));
+    const b = await c.req.json();
+    const comment = await postGithubDraft(getReview(t.review_id), t.id, String(b.text ?? ""));
+    return c.json({ comment });
+  });
+  app.delete("/api/threads/:tid/github-draft", async (c) => {
+    const t = getThread(Number(c.req.param("tid")));
+    discardGithubDraft(getReview(t.review_id), t.id);
+    return c.json({ ok: true });
   });
   app.patch("/api/threads/:tid", async (c) => {
     const t = getThread(Number(c.req.param("tid")));

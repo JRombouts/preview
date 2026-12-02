@@ -29,12 +29,13 @@ function getMermaid() {
 let mid = 0;
 const REF = /^([\w@.\-/]+\.[\w]+|[\w@.\-]+\/[\w@.\-/]+):(\d+)(?:-(\d+))?$/;
 
-export function Markdown({ text }: { text: string }) {
+/** `breaks`: a newline is a line break, as in GitHub comments (not in Markdown files). */
+export function Markdown({ text, breaks = false }: { text: string; breaks?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const html = useMemo(() => {
-    const raw = marked.parse(text, { async: false }) as string;
+    const raw = marked.parse(text, { async: false, breaks }) as string;
     return DOMPurify.sanitize(raw, { ADD_ATTR: ["target"] });
-  }, [text]);
+  }, [text, breaks]);
 
   useEffect(() => {
     const el = ref.current;

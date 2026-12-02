@@ -10,14 +10,20 @@ understanding of what changed, and of what changed **since you last looked**.
   50k changed lines across 1,600 files scroll at 60 fps.
 * **Semantic formatting.** Whitespace-only changes are dimmed or hidden, moved blocks are detected (across files,
   even re-indented), changed tokens are highlighted within lines, and generated or lock files are collapsed.
+  A collapsed run of unchanged lines names what the change below it is inside (`class BoardCalibrator › def fit`,
+  a Markdown section, a YAML key). Changed images (PNG, JPEG, GIF, WebP, AVIF, SVG, …) show before and after
+  previews; an SVG's source diff follows its preview.
 * **Agents in every thread.** `@claude` / `@codex` (via your local CLIs and subscriptions) or any OpenAI-compatible
   model. Their edits arrive as a new revision you can interdiff.
 * **Explain anything.** Explanations, Mermaid diagrams, guided tours, big picture, risks, tests and benchmarks for
   a selection, a file, or the whole change.
 * **Keyboard-first.** Every action has a shortcut, and there is a Linear-style ⌘K / Ctrl+K command palette.
 * **Sources.** Local repos (including uncommitted work) and GitHub PRs.
-* **MCP bridge.** An interactive Claude Code / Codex session can read your review comments, reply, and hand its
-  edits back.
+* **Knows the session that wrote the code.** The Claude Code session(s) behind the change are found
+  automatically, by repository and branch. Every added line shows the request (turn) that produced it. `@claude`
+  answers as a fork of that session, with its memory of the work.
+* **Talks back to your session.** `@session` comments and edits made by review agents reach your own Claude Code
+  session through the MCP bridge, and optionally a hook that notes them on your next prompt.
 
 See [DESIGN.md](DESIGN.md) for the model and architecture.
 
@@ -54,14 +60,64 @@ Tests: `npm test`. Typecheck: `npm run typecheck`.
 | `u` / `⇧U` | next / previous change that still needs review |
 | `h` | focus mode: hide everything you've already reviewed |
 | `n` / `p` | next / previous file · `t` or `⌘P` go to file · `z` center the cursor line |
+| `m` / `⇧M` | next / previous thread that needs you: to decide, your session's answers to check, GitHub replies to post (`⇧N` / `⇧P`: every thread) |
 | `c` | comment · `a` ask the default agent · `e` explain / diagram / benchmark · `⇧E` explain the whole change |
 | `w` | hide whitespace-only changes · `x` collapse file · `⇧X` full file context · `Enter` expand gap |
 | `v` | compare revisions (interdiff) · `⇧V` what changed in the last revision · `.` load latest revision |
+| `s` | why is this line here? Opens the session turn that wrote it and highlights that turn's lines (`Esc` clears) |
+| `⇧O` | turn chips on the lines: full labels → short (`T26`) → hidden; the gutter stripe stays (also the `T26 · …` button in the top bar) |
+| `g s` / `g p` | Session tab / sync with GitHub (new commits, the PR's state, comments) |
 | `⌘K` / `Ctrl+K` | command palette (commands, files, threads, revisions; or type a question for the agent) |
 | `?` | all shortcuts |
 
 The bar to the left of each changed line shows its state: grey = not reviewed, **orange = new since your review**,
 dashed = scrolled past but not marked, green = reviewed. Reviewed lines fade so your attention goes to what's left.
+
+**When you're done reading,** the top bar's **Next: …** button and the Overview's **Next steps** card say what is
+left, in order:
+1. Threads that need your decision: unanswered GitHub comments, and agent answers without a hand-off.
+2. Your session's answers to check. It replies with what it changed and leaves the thread open: check the change
+   (`Δ` shows only what changed since this round's requests), then **Checked: resolve**, or reply to send it back.
+3. Items waiting for your session, with a prompt to copy into it.
+4. While it works on them: its commits come in as new revisions (at the end of its turn, or `g p`).
+5. Pushing: when you're happy, a prompt for your session to push (or, before there is a PR, to push and open a
+   draft one). Unpushed commits are always shown, so you can push before every thread is closed.
+6. Answering on GitHub: colleagues' comments whose threads you resolved, but that have no reply from you there yet
+   (**Answer on GitHub** in the thread, or **No reply needed**), and replies your session drafted for you to post.
+7. **Merged ✓** once the pull request is merged.
+
+Only you resolve threads. The session can't, and when it writes in a resolved thread (a correction, say) the thread
+opens again. A colleague resolving their comment on GitHub doesn't close a thread whose answer you haven't checked.
+
+**From your first edit to the merge, one review.** Review the branch locally while it's being written (`review` on
+its checkout or worktree). When you push and open a pull request, the review picks it up by itself (at the end of
+your session's turn, or `g p`): marks, threads and history carry on, and GitHub's comments come in. For a review that
+started from a PR (`review --pr`), the developer's local branch is found through the session that works on it, and
+its unpushed commits are what you review; the PR head only says what's on GitHub. Nothing goes to GitHub until you
+say so: the session commits but doesn't push until you ask, and replies go to GitHub only when you post them. While
+the review is open, the PR's state and new comments are checked every 2 minutes (`REVIEW_GH_POLL_MS`).
+
+Informational threads can be resolved in one click.
+
+**GitHub comments.** Once there is a PR, `g p` (and every sync) also imports the PR's comments from GitHub, read-only:
+inline comments go on their lines, and conversation comments and review summaries become change-set threads. Bots
+are skipped, and edits and resolved state follow GitHub (except that an answer you haven't checked stays open). They are not sent to your session by themselves: use **Send
+to your session** on a thread, or **Send N GitHub comment threads…** in the Threads tab, which quotes them. A reply
+stays here unless you tick **also post on GitHub**. Then it goes into the GitHub thread, or for conversation
+comments becomes a PR comment quoting what it answers. Replies posted to GitHub aren't sent to your session, and
+they can't mention `@claude` or `@session` (on GitHub that would notify whoever has that account name).
+
+**Drafts for GitHub.** Your session can propose the reply to a colleague's comment (`draft_github_reply`, one per
+thread). The draft shows in the thread exactly as it would be posted: the quote a conversation reply starts with is
+included, **Source** shows the raw text, and newlines are line breaks, as on GitHub. **Post on GitHub** posts that
+text as you; it is refused if the session changed the draft after you read it. **Edit…** posts your edited text as
+you leave it, and **Discard** drops the draft. Nothing is posted until you click. A draft written before you replied
+on GitHub is marked, so it doesn't go out as a second reply.
+
+**Where it lands** (Overview tab) maps the whole repository as a treemap, with area = file size (capped; images and
+other binary assets count little). The changed files are coloured by lines changed, or by lines you still have to
+review ("To review"). Hover for details, click a file to open it, click a directory to zoom in. The current file is
+outlined. Sizes come from the local git objects; nothing is fetched.
 
 ## Agents
 
@@ -104,9 +160,60 @@ codex mcp add review -- review mcp        # Codex
 ```
 
 Then, in that session: *"address my review comments"*. The agent calls `get_review_feedback`, edits the code,
-replies to and resolves threads (`reply_to_thread`), leaves notes for you (`add_review_note`), and calls
-`snapshot` so its work shows up as a new revision to review. Set `REVIEW_AGENT_NAME` to change how its comments
-are labelled.
+replies in threads with what it changed (`reply_to_thread`; resolving is yours, once you've checked it), drafts replies for GitHub for you to post (`draft_github_reply`), leaves notes for you (`add_review_note`), applies edits made
+by review agents (`get_review_changes`, `mark_review_changes_applied`), and calls `snapshot` so its work shows up
+as a new revision to review. The review is found from the session's directory: a review of that checkout, one
+that linked the session, or a PR review of the branch checked out there. Inside Claude Code its comments are
+labelled `@session` (set `REVIEW_AGENT_NAME` to change that).
+
+## The session that wrote the code
+
+Claude Code stores every session as a transcript under `~/.claude/projects`. The review tool reads these
+transcripts, read-only and incrementally. It links a session to a review when the session worked in the same
+repository (matched by any remote, or the root commit, so a fork's checkout counts) on the review's branch. A
+session often spans many branches over days, so a review links the *slice* of turns on its branch.
+
+* **Session tab** (`g s`): the turns that shaped the change, oldest first. Each turn shows the request, how long it
+  took, what Claude said when it finished, the files it edited, and how many of the change's lines it wrote.
+  "Highlight" dims every line from other turns, and "Ask about this turn" starts a thread.
+* **Provenance** (the coloured bar and chip on added lines): which turn wrote each line. Evidence, strongest first:
+  1. the review's own revision history. In a local review of the session's own checkout, the tool snapshots at
+     every turn boundary, so each turn is its own revision;
+  2. the session's Edit/Write calls;
+  3. the line's first appearance in any version of the file in the authoring checkout. This uses all refs and
+     the reflog, so it sees through squashes and rebases. The line goes to the last turn before that commit that
+     wrote the file, which covers edits made through shell commands.
+
+  Lines without evidence stay unattributed.
+* **`@claude` with the author's memory.** When a linked session's current work is this branch, `@claude` forks it
+  (`claude --resume <id> --fork-session`) in the review's checkout. Your session is not touched. The fork is
+  always **read-only**: it answers and proposes changes. Code changes belong in your own session, so send them
+  there with `@session`. When the session has moved on, a fresh agent gets the branch's requests and the
+  anchored turn's request and summary. Read-only agents may also grep the transcripts. You can change this in the
+  Session tab (fork / transcript digest / off). Each new forked thread loads the session's context (about 90k
+  tokens for a long session). Session content only ever goes to Claude, never to `@codex` or OpenAI-compatible
+  agents.
+
+### Getting review feedback back into your own session
+
+* `@session` in a comment addresses your own Claude Code session. Nothing runs here; the comment waits for it.
+* Edits that review agents make in a PR review's worktree are not in your checkout. They are offered to your
+  session as patches (`get_review_changes`, applied with `git apply --3way`).
+* Your session picks both up through the MCP bridge (`get_review_feedback`, `get_review_changes`,
+  `reply_to_thread`, …). To have it told automatically, install the hook:
+
+```bash
+review hooks install --project ~/projects/my-repo   # just this repo (.claude/settings.local.json), or --user
+```
+
+For a PR review, your session's edits reach the review when they are pushed. The MCP `snapshot` tool fetches the
+PR's new head, the review also syncs whenever a linked session finishes a turn (while the review is open), and
+`g p` syncs by hand. The new revision then shows up with "new since your review" highlighting and an interdiff.
+
+The hook (`bin/review-hook.js`, UserPromptSubmit) adds a short note to the next prompt when something is waiting:
+the `@session` threads and the pending agent edits. Each item is announced once, and marked delivered only after
+the note was printed. The hook never blocks a prompt, and it is silent when the server is not running. Remove it
+with `review hooks uninstall …`.
 
 ## Remote access over Tailscale
 

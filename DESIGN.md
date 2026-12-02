@@ -191,6 +191,79 @@ directory and reports a table. Any free-form question typed into the palette goe
 Explanations are threads, so you can follow up on them. `path:line` references in answers jump into the diff, and
 Mermaid diagrams render inline (`securityLevel: strict` and DOMPurify-sanitised).
 
+### Session integration (`server/sessions.ts`, `provenance.ts`, `authoring.ts`, `inbox.ts`)
+
+The reviewer's hardest question is usually *why*. For agent-written code, the answer is in the Claude Code session
+that wrote it, so the review links those sessions.
+
+* **Index.** Claude Code transcripts (`~/.claude/projects/<launch dir>/<session>.jsonl`, with subagents under
+  `<session>/subagents/`) are read incrementally (appended bytes only), asynchronously, and serialised per file.
+  A substring pre-filter skips the API-request and tool-result records that make up most of the bytes, so a
+  200 MB transcript parses in about 0.7 s once. Each turn keeps:
+  * its prompt and the assistant's text;
+  * Edit/Write/MultiEdit calls with the lines they introduced. Writes are diffed against the file content the
+    session last wrote, and failed edits are dropped;
+  * the files named in shell commands, marked separately when the command writes;
+  * its branch(es) and start/end times.
+
+  The format is internal to Claude Code, so parsing is defensive.
+* **Linking.** A session is linked when its launch directory is in the same repository (same common dir, any
+  shared GitHub remote, or a shared root commit, so a fork's checkout counts) and it has turns on the review's
+  branch. The branch is the PR head branch, or the checked-out branch for local reviews. Sessions the tool
+  spawned itself are excluded (agent jobs, forks, anything started in its own PR worktrees). The reviewer can hide
+  or pin sessions. A cheap substring scan for the branch name avoids fully parsing unrelated sessions, and the
+  index is warmed at server start.
+* **Provenance.** For every added line:
+  1. the revision that introduced it (walking the line back through revisions with the line-mapping primitive).
+     A revision belongs to the agent job that made it, or, when the session works in the review's own checkout,
+     to the turn whose running time overlaps the revision's window. The watcher snapshots at turn boundaries
+     (`before T<n>` / `T<n>: <request>`);
+  2. an Edit/Write that introduced the exact (normalised) text into that file, the latest one not after the
+     line's first commit;
+  3. the line's first appearance in any version of the file reachable from any ref or the reflog of a full local
+     checkout (the authoring session's, typically). This sees through squashes and rebases. It credits the last
+     turn between the previous version and that commit that wrote the file (Edit/Write > shell write > mention).
+     History older than the linked sessions is ignored.
+
+  Trivial lines take their neighbours' attribution. Computed lazily per file through a separate endpoint, so the
+  diff never waits for it. On PR #2041 (2,163 added lines over 7 files) it attributes 2,153 lines to 20 sources in
+  0.6 s.
+* **Asking the author.** `authorBrief` builds the context for a thread: the branch's requests, plus the
+  request and final summary of the turn(s) that wrote the anchored lines. When the linked session's latest turn is
+  on this branch (its current context *is* this change), the first `@claude` message forks the session
+  (`--resume <id> --fork-session --session-id <new>`) in the review's checkout. Follow-ups resume the fork. A fork
+  always runs read-only. Its edits would land in the review's checkout rather than the developer's, so code
+  changes go to the developer's own session (`@session`). The transcript directory is readable (`--add-dir`, read
+  mode only) so the agent can grep for details. Claude-only: session content never goes to other agents.
+* **Back-channel.** `@session` comments start no agent; they wait in an inbox. Agent edits made in a review
+  checkout other than the session's become patches, one per job, applied by the session with
+  `git apply --3way`. The MCP bridge exposes both; it resolves the review from the session's directory and
+  `CLAUDE_CODE_SESSION_ID`, which Claude Code passes to MCP servers. The optional UserPromptSubmit hook
+  (`bin/review-hook.js`, plain Node, 1.5 s budget, fails open) prints a note that Claude Code adds to the prompt's
+  context, then acknowledges what it printed. A timeout re-delivers rather than loses. Delivery is tracked per
+  (review, session). The hook's lookup never waits for a cold session scan.
+* **Cost control.** Provenance is fetched for the files on screen, plus at most 200 files when the Session tab is
+  open. History evidence runs only when sessions are linked, and is bounded by `--since` to their lifetime.
+  Re-measured on the 1,808-file worst case: first paint and scrolling are unchanged (0.85 s, median 16.7 ms per
+  frame).
+
+### Repository map ("Where it lands", `server/repomap.ts`, `web/src/components/RepoMap.tsx`)
+
+The Overview shows a squarified treemap of the whole repository at the revision's head tree. Area is the blob size,
+capped at 256 KB, and at 8 KB for binary assets (images, SVG figures, archives, model weights), so that one dataset
+cannot flatten the map. Colour is a single-hue sequential ramp, on a log scale, of lines changed (or left to review).
+Unchanged files are neutral grey.
+- **Payload.** The server sends per-directory totals of the files that are *not* changed, plus the size of each
+  changed file. The client lays the changed files out individually and each directory's rest as one block. With
+  80k files this is 24 KB, about 0.25 s cold and 10 ms cached, keyed by tree sha.
+- **Partial clones.** Sizes are read locally with `GIT_NO_LAZY_FETCH=1`. In a blob-less PR clone, `cat-file` dies on
+  an absent blob instead of reporting it, so `rev-list --objects --missing=print` finds absent blobs first; their
+  sizes are estimated and counted.
+- **Visibility.** Changed files get a minimum area (0.3% of the map) so a one-line change is visible.
+- **Rendering.** Directories subdivide only while their rectangle is at least 16 px; smaller ones become a block
+  coloured by their total. The cell layer is memoised: cursor moves, hover and line marks don't re-render it, and in
+  "Changes" mode marks don't rebuild the layout.
+
 ### Keyboard & commands
 
 A single registry (`web/src/commands.ts`) defines every command: id, title, section, keybindings (including
@@ -217,7 +290,9 @@ Core loop: `j/k` change · `r` mark reviewed and jump to the next unreviewed cha
 `reviews`, `revisions(seq, base_commit, head_tree, snapshot_commit, cause)`,
 `marks(rev_seq, path, side, blob, lines, kind, value)`, `checkpoints(path, rev_seq)`,
 `threads(rev_seq, path, side, blob, line_start/end, excerpt, kind, status, agent_sessions)`,
-`comments(author, body, job_id)`, `jobs(agent, status, activity, result, rev_before, rev_after)`.
+`comments(author, body, job_id)`, `jobs(agent, status, activity, result, rev_before, rev_after)`,
+`review_sessions(session_id, state)` (pinned/hidden overrides), `spawned_sessions`, `session_inbox(session_key,
+last_comment_id)`; `reviews.head_branch` and `reviews.prefs` (author-context mode, applied agent edits).
 The data lives in `~/.local/share/review` (`REVIEW_DATA_DIR`); PR clones and worktrees live under it too.
 
 ## Roadmap

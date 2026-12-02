@@ -103,10 +103,19 @@ export function getAgent(id: string): AgentConfig | undefined {
 }
 
 /** @mentions of known agents in a comment body. */
+/** The body without its block-quoted lines. */
+export function unquoted(body: string): string {
+  return body
+    .split("\n")
+    .filter((l) => !/^\s*>/.test(l))
+    .join("\n");
+}
+
 export function mentionedAgents(body: string): AgentConfig[] {
   const ids = new Set<string>();
-  // ids may contain dots/dashes, but not trailing ones ("ask @claude." mentions "claude")
-  for (const m of body.matchAll(/(^|[^\w`])@([A-Za-z][\w-]*(?:\.[\w-]+)*)/g)) ids.add(m[2].toLowerCase());
+  // ids may contain dots/dashes, but not trailing ones ("ask @claude." mentions "claude"). Quoted lines are
+  // someone else's words (e.g. a GitHub comment handed to the session): they address no one here.
+  for (const m of unquoted(body).matchAll(/(^|[^\w`])@([A-Za-z][\w-]*(?:\.[\w-]+)*)/g)) ids.add(m[2].toLowerCase());
   return loadAgents().filter((a) => ids.has(a.id.toLowerCase()));
 }
 
@@ -117,6 +126,12 @@ export interface RunRequest {
   prompt: string;
   /** previous session id for follow-ups (claude/codex) */
   session?: string | null;
+  /** claude: id for a new session (so it can be recorded before it starts) */
+  newSession?: string | null;
+  /** claude: start by forking this existing session (--resume <id> --fork-session), keeping its context */
+  forkFrom?: string | null;
+  /** claude: extra directories the agent may read (e.g. the authoring session's transcripts) */
+  addDirs?: string[];
   /** OpenAI-style conversation for stateless agents */
   messages?: { role: "system" | "user" | "assistant"; content: string }[];
   scratchDir?: string;
@@ -197,16 +212,27 @@ function summarizeToolUse(name: string, input: Record<string, unknown>): string 
   }
 }
 
+/**
+ * Claude Code tools that reach past the review: messaging the developer's sessions directly, scheduling, remote
+ * triggers, notifications. A review agent hands work to the session through the review tool (an `@session`
+ * hand-off the reviewer sees and the tool tracks), never around it.
+ */
+export const AGENT_DENIED_TOOLS = [
+  "ListAgents", "SendMessage", "SendToProject", "SendToProjectContext", "RemoteTrigger",
+  "CronCreate", "CronDelete", "CronList", "ScheduleWakeup", "PushNotification",
+];
+
 const READ_ONLY_BASH = ["git log", "git show", "git diff", "git blame", "git grep", "git ls-files", "git status", "ls", "wc", "head", "tail", "cat", "rg", "grep"];
 
 async function runClaude(req: RunRequest): Promise<RunResult> {
   const a = req.agent;
-  const session = req.session || randomUUID();
+  const session = req.session || req.newSession || randomUUID();
   const args = ["-p", "--output-format", "stream-json", "--verbose"];
   if (req.session) args.push("--resume", req.session);
+  else if (req.forkFrom) args.push("--resume", req.forkFrom, "--fork-session", "--session-id", session);
   else args.push("--session-id", session);
   if (a.model) args.push("--model", a.model);
-  if (req.mode === "edit") args.push("--permission-mode", "acceptEdits");
+  if (req.mode === "edit") args.push("--permission-mode", "acceptEdits", "--disallowedTools", AGENT_DENIED_TOOLS.join(","));
   else if (req.mode === "read") {
     // Read-only: no editing tools at all, and Bash limited to read-only inspection commands. `dontAsk` denies
     // anything else instead of prompting. (A post-job snapshot still records any change, as a safety net.)
@@ -220,8 +246,9 @@ async function runClaude(req: RunRequest): Promise<RunResult> {
       "--allowedTools",
       READ_ONLY_BASH.map((c) => `Bash(${c}:*)`).join(","),
     );
-  } else args.push("--permission-mode", "acceptEdits", "--allowedTools", "Bash");
+  } else args.push("--permission-mode", "acceptEdits", "--allowedTools", "Bash", "--disallowedTools", AGENT_DENIED_TOOLS.join(","));
   if (req.scratchDir) args.push("--add-dir", req.scratchDir);
+  for (const d of req.addDirs ?? []) args.push("--add-dir", d);
   args.push(...(a.args ?? []));
 
   let final = "";

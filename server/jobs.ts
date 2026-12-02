@@ -2,8 +2,11 @@
 // workdir first (so any pending human edits are isolated), runs the agent, snapshots again, and posts the
 // agent's answer back into the thread. Edits therefore always arrive as their own revision.
 
+import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
+import { AuthorBrief, authorBrief, linkedTranscriptDirs } from "./authoring.ts";
+import { authorLabel } from "./handoff.ts";
 import { exec, now, q, q1, dataDir } from "./db.ts";
 import { AgentConfig, AgentMode, getAgent, mentionedAgents, runAgent } from "./agents.ts";
 import { publish } from "./events.ts";
@@ -192,6 +195,19 @@ async function runJob(id: number, mode: AgentMode) {
     if (!flushTimer) flushTimer = setTimeout(flush, 800);
   };
 
+  // Authoring-session context is decided up front, because it can change the mode: a fork of the developer's
+  // session is always read-only (its edits would land in the review's checkout, not the developer's; code changes
+  // go to the developer's own session with @session). Session content goes to Claude only.
+  const thread0 = getThread(job.thread_id!);
+  const sessions0 = JSON.parse(thread0.agent_sessions || "{}") as Record<string, string>;
+  const forkedThread = sessions0[`${agent.id}#fork`] === "1";
+  let brief: AuthorBrief | null = null;
+  if (agent.type === "claude-cli" && !sessions0[agent.id]) brief = await authorBrief(review, thread0, revision(review.id, null).seq).catch(() => null);
+  if (brief?.fork && mode === "exec") brief.fork = null; // benchmarks need to run things: fresh agent + digest
+  if (brief?.fork || forkedThread) mode = "read";
+  // the transcripts are readable (for grepping details) only by read-only agents
+  const transcriptDirs = agent.type === "claude-cli" && mode === "read" ? (brief?.transcriptDirs ?? (await linkedTranscriptDirs(review).catch(() => []))) : [];
+
   const body = async () => {
     if (ctrl.signal.aborted) return;
     exec("update jobs set status = 'running' where id = ?", id);
@@ -205,7 +221,10 @@ async function runJob(id: number, mode: AgentMode) {
     const prior = sessions[agent.id] ?? null;
     const scratchDir = mode === "exec" ? path.join(dataDir(), "scratch", `job-${id}`) : undefined;
     if (scratchDir) mkdirSync(scratchDir, { recursive: true });
-    const ctx = await buildPrompt(review, before.revision.seq, thread, agent, mode, { followUp: !!prior, scratchDir });
+    const newSession = agent.type === "claude-cli" && !prior ? randomUUID() : null;
+    if (newSession) exec("insert or ignore into spawned_sessions (session_id, review_id, created_at) values (?, ?, ?)", newSession, review.id, now());
+    if (brief) onActivity(`↳ ${brief.fork ? "forking (read-only)" : "with context from"} the authoring session «${brief.fork?.title ?? brief.label.replace(/^context from session /, "")}»`);
+    const ctx = await buildPrompt(review, before.revision.seq, thread, agent, mode, { followUp: !!prior, scratchDir, brief });
     try {
       const res = await runAgent({
         agent,
@@ -214,12 +233,16 @@ async function runJob(id: number, mode: AgentMode) {
         prompt: ctx.prompt,
         messages: ctx.messages,
         session: prior,
+        newSession,
+        forkFrom: brief?.fork?.sid ?? null,
+        addDirs: transcriptDirs,
         scratchDir,
         onActivity,
         signal: ctrl.signal,
       });
       if (res.session && res.session !== prior) {
         sessions[agent.id] = res.session;
+        if (brief?.fork) sessions[`${agent.id}#fork`] = "1";
         exec("update threads set agent_sessions = ? where id = ?", JSON.stringify(sessions), thread.id);
       }
       // Snapshot after every job — including read-only ones, so an agent can never change files unnoticed.
@@ -278,7 +301,7 @@ async function buildPrompt(
   thread: ThreadRow,
   agent: AgentConfig,
   mode: AgentMode,
-  opts: { followUp: boolean; scratchDir?: string },
+  opts: { followUp: boolean; scratchDir?: string; brief?: AuthorBrief | null },
 ): Promise<{ prompt: string; messages?: { role: "system" | "user" | "assistant"; content: string }[] }> {
   const rev = revision(review.id, seq);
   const cs = await changeSetFor(review, rev);
@@ -291,6 +314,14 @@ async function buildPrompt(
 
   const lines: string[] = [];
   const headDesc = review.head_ref === "WORKTREE" ? "the current working tree (including uncommitted changes)" : review.head_ref;
+  if (opts.brief?.fork) {
+    lines.push(
+      "[This message comes from the developer's code review tool, not from their terminal.]",
+      "You are a *fork* of the Claude Code session that wrote this change: you keep its memory, but the developer's own session continues separately and will not see this conversation. Answer from what you remember of the work (the requests, the decisions, what was tried and dropped), and check the code where needed.",
+      `The code under review is checked out at ${review.workdir}, which is now your working directory.${opts.brief.fork.cwd && opts.brief.fork.cwd !== review.workdir ? ` Your earlier checkout (${opts.brief.fork.cwd}) may be on another branch by now: do not read or change files there.` : ""}`,
+      "",
+    );
+  }
   if (!opts.followUp) {
     lines.push(
       `You are @${agent.id}, an AI agent embedded in a code review tool. A human is reviewing a change set and is talking to you in a review thread. Your final message is posted verbatim as your reply in that thread.`,
@@ -300,7 +331,7 @@ async function buildPrompt(
       `- Working directory: ${review.workdir}`,
       `- Base: ${rev.base_commit} (${review.base_ref})`,
       `- Head: ${headDesc} — review revision r${rev.seq}`,
-      `- The full change is \`git diff ${rev.base_commit}\` in the working directory${review.source === "github" ? ` (GitHub PR ${review.pr_url})` : ""}.`,
+      `- The full change is \`git diff ${rev.base_commit}\` in the working directory${review.pr_url ? ` (GitHub PR ${review.pr_url})` : ""}.`,
     );
     if (review.description?.trim()) lines.push("", "### Description", review.description.trim().slice(0, 4000));
     lines.push("", `### Files (${cs.files.length})`);
@@ -309,6 +340,7 @@ async function buildPrompt(
       lines.push(`- ${f.status} ${tag} (+${f.added} −${f.deleted})${f.generated ? " [generated]" : ""}`);
     }
     if (cs.files.length > 300) lines.push(`- … and ${cs.files.length - 300} more`);
+    if (opts.brief) lines.push("", opts.brief.text);
   } else {
     lines.push(`(Follow-up in the same review thread. The change is now at review revision r${rev.seq}; base ${rev.base_commit}.)`);
   }
@@ -336,7 +368,7 @@ async function buildPrompt(
 
   if (!opts.followUp && comments.length > 1) {
     lines.push("", "## Thread so far");
-    for (const c of comments.slice(0, -1)) lines.push(`**${c.author === "me" ? "reviewer" : "@" + c.author}:** ${c.body}`, "");
+    for (const c of comments.slice(0, -1)) lines.push(`**${authorLabel(c.author)}:** ${c.body}`, "");
   }
 
   lines.push("", "## Reviewer's message", latest?.body ?? "(none)", "", "## How to respond");
@@ -345,12 +377,15 @@ async function buildPrompt(
       "- If the reviewer asks a question, answer it; do not change files.",
       "- If the reviewer asks for a change, make it directly in the working tree files. Keep it minimal and focused on the request. Do NOT commit, stage, stash, switch branches or reset. Your edits will be shown to the reviewer as a new revision of the change set.",
       "- After editing, summarise what you changed and why in a few bullet points with `path:line` references.",
+      "- The developer's own Claude Code session reaches only through this thread. When the reviewer wants that session to do something (investigate, measure, run tests, decide), end your reply with a hand-off for it: a block quote whose first line starts with `@session`, containing everything it needs without reading this thread. The review tool delivers it and the session answers in this thread. Do not try to message the session any other way.",
     );
   } else if (mode === "exec") {
     lines.push(`- You may run commands. Use the scratch directory ${opts.scratchDir} for any files you create; do not modify the repository.`);
   } else {
     lines.push("- This is a read-only request: investigate as needed, but do not modify any files.");
-    if (stateless) lines.push("- If a code change would help, propose it as a unified diff in a ```diff block.");
+    lines.push(
+      "- You cannot change the code. The developer's own Claude Code session owns it. When the reviewer asks for a code change, or approves one you proposed (e.g. \"OK, go ahead\"), end your reply with a hand-off for that session: a block quote whose first line starts with `@session`, containing everything needed to make the change without reading this thread (the files, the exact edits — a ```diff block when small — and how to verify). The review tool delivers it automatically: never ask the reviewer to copy, paste or post it. When you merely suggest a change the reviewer has not asked for, describe it (a ```diff block when small) but do not write a hand-off.",
+    );
   }
   lines.push(
     "- Format: GitHub-flavoured Markdown. Use ```mermaid fenced blocks for diagrams. Refer to code as `path:line` (repo-relative) so the reviewer can click through.",

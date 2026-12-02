@@ -1,13 +1,15 @@
 // The virtualised change-set view. Only rows near the viewport exist in the DOM, file details are fetched
 // as they approach the viewport, and syntax highlighting arrives asynchronously from a worker.
 
-import { memo, useEffect, useMemo, useReducer, useRef } from "react";
+import { Fragment, memo, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Row, estimateRow, fileRows } from "../rows";
-import { ensureDetails, getState, markFile, markSeen, setCompare, setState, toggleReviewed, useStore, explain, MarkTarget } from "../store";
+import { ensureDetails, getState, markFile, markSeen, setCompare, setState, toggleReviewed, useStore, explain, MarkTarget, provAt, openAttr, noteVisibleFiles } from "../store";
+import { attrColor, attrShort, viaText } from "./Session";
 import { getTokens, onHighlight, requestHighlight } from "../highlight";
 import { nav, isLine, setCursor, gotoFile } from "../nav";
 import { Composer, ThreadView } from "./Thread";
+import { imageUrl } from "../api";
 import type { FileDetail, FileEntry, LineMeta } from "../types";
 
 const MAX_RENDER = 2000;
@@ -48,6 +50,81 @@ function renderCode(text: string, toks: number[] | undefined, ir: [number, numbe
   return out;
 }
 
+/** Token runs ([length, class, …]) of a line with its first `skip` characters cut off. */
+function dropTokens(toks: number[] | undefined, skip: number): number[] | undefined {
+  if (!toks || !skip) return toks;
+  const out: number[] = [];
+  for (let i = 0; i < toks.length; i += 2) {
+    let len = toks[i];
+    const cut = Math.min(skip, len);
+    len -= cut;
+    skip -= cut;
+    if (len > 0) out.push(len, toks[i + 1]);
+  }
+  return out;
+}
+
+/** The enclosing class / function / section of what follows a collapsed run, as highlighted code. */
+function Scope({ scope, lines, toks }: { scope: number[]; lines: string[]; toks: number[][] | null | undefined }) {
+  const shown = scope.slice(-3);
+  return (
+    <span className="scope" title={`Inside:\n${scope.map((l) => `${l}  ${lines[l - 1]?.trim() ?? ""}`).join("\n")}`}>
+      {shown.length < scope.length && <span className="sep">… › </span>}
+      {shown.map((l, i) => {
+        const raw = lines[l - 1] ?? "";
+        const lead = raw.length - raw.trimStart().length;
+        return (
+          <Fragment key={l}>
+            {i > 0 && <span className="sep"> › </span>}
+            {renderCode(raw.trim(), dropTokens(toks?.[l - 1], lead), undefined)}
+          </Fragment>
+        );
+      })}
+    </span>
+  );
+}
+
+/** Before / after previews of an image in the change. */
+function ImagePreview({ r, d }: { r: Extract<Row, { t: "image" }>; d: FileDetail }) {
+  const reviewId = useStore((s) => s.reviewId)!;
+  const same = !!r.old && !!r.new && r.old.sha === r.new.sha;
+  const sides: { side: { sha: string; ext: string }; label: string; kind: string }[] = [];
+  if (r.old && !same) sides.push({ side: r.old, label: `${d.oldLabel}${!r.new ? (d.newBlob ? " (no longer an image)" : " (deleted)") : ""}`, kind: "del" });
+  if (r.new) sides.push({ side: r.new, label: `${d.newLabel}${same ? " (unchanged)" : !r.old ? (d.oldBlob ? "" : " (added)") : ""}`, kind: same ? "ctx" : "add" });
+  return (
+    <div className="img-preview">
+      {sides.map((x) => (
+        <ImagePane key={x.kind} src={imageUrl(reviewId, x.side.sha, x.side.ext)} label={x.label} kind={x.kind} />
+      ))}
+    </div>
+  );
+}
+
+function ImagePane({ src, label, kind }: { src: string; label: string; kind: string }) {
+  const [size, setSize] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  return (
+    <figure className={`img-pane ${kind}`}>
+      <a className="img-box" href={src} target="_blank" rel="noopener noreferrer" title="Open at full size">
+        {failed ? (
+          <span className="muted small">No preview</span>
+        ) : (
+          <img
+            src={src}
+            alt={label}
+            onLoad={(e) => setSize(`${e.currentTarget.naturalWidth} × ${e.currentTarget.naturalHeight}`)}
+            onError={() => setFailed(true)}
+          />
+        )}
+      </a>
+      <figcaption>
+        {label}
+        {size && <span className="muted"> · {size}</span>}
+      </figcaption>
+    </figure>
+  );
+}
+
 const StateBar = ({ m, kind }: { m?: LineMeta; kind: string }) => {
   if (kind === "ctx" || !m) return <span className="st" />;
   const s = m.s === "r" ? "r" : m.s === "n" ? "n" : m.seen ? "seen" : "u";
@@ -66,7 +143,15 @@ interface LineProps {
 
 const LineRow = memo(function LineRow({ row, d, text, toks, cursor, selected }: LineProps) {
   const m = row.kind === "add" ? d.add[row.n] : row.kind === "del" ? d.del[row.o] : undefined;
-  const cls = ["line", row.kind, m?.s === "r" ? "is-r" : m?.s === "n" ? "is-n" : "", m?.ws ? "is-ws" : "", m?.mv ? "is-mv" : "", cursor ? "cursor" : "", selected ? "sel" : ""]
+  // Provenance: which session turn / agent job / revision / commit introduced this line.
+  const ranges = useStore((s) => (s.showProv && row.kind === "add" ? s.prov.get(row.path) : undefined));
+  const focus = useStore((s) => s.turnFocus);
+  const pv = row.kind === "add" ? provAt(ranges, row.n) : undefined;
+  const attr = useStore((s) => (pv ? s.provAttrs[pv[0]] : undefined));
+  const chips = useStore((s) => s.provChips);
+  const chip = chips !== "off" && pv && attr && provAt(ranges, row.n - 1)?.[0] !== pv[0];
+  const dim = !!focus && row.kind !== "ctx" && pv?.[0] !== focus;
+  const cls = ["line", row.kind, m?.s === "r" ? "is-r" : m?.s === "n" ? "is-n" : "", m?.ws ? "is-ws" : "", m?.mv ? "is-mv" : "", cursor ? "cursor" : "", selected ? "sel" : "", dim ? "pdim" : ""]
     .filter(Boolean)
     .join(" ");
   return (
@@ -74,6 +159,7 @@ const LineRow = memo(function LineRow({ row, d, text, toks, cursor, selected }: 
       <StateBar m={m} kind={row.kind} />
       <span className="ln">{row.kind !== "add" ? row.o : ""}</span>
       <span className="ln">{row.kind !== "del" ? row.n : ""}</span>
+      <span className={`pv ${pv ? "on v-" + pv[1] : ""}`} style={pv ? ({ "--pc": attrColor(pv[0]) } as React.CSSProperties) : undefined} />
       <button
         className="add-comment"
         title="Comment (c)"
@@ -104,6 +190,20 @@ const LineRow = memo(function LineRow({ row, d, text, toks, cursor, selected }: 
         </span>
       )}
       {m?.ws && <span className="badge ws" title="Whitespace-only change">␣</span>}
+      {chip && (
+        <span
+          className={`badge prov ${chips}`}
+          style={{ "--pc": attrColor(pv![0]) } as React.CSSProperties}
+          title={`${attr!.kind === "turn" ? `${attr!.session} · T${attr!.turn}: ` : ""}${attr!.label}${attr!.summary && !attr!.label.includes(attr!.summary) ? `\n→ ${attr!.summary}` : ""}\n(${viaText(pv![1])}; click for details, or press s)`}
+          onClick={(e) => {
+            e.stopPropagation();
+            openAttr(pv![0]);
+          }}
+        >
+          <span className="k">{attrShort(attr!, true)}</span>
+          {chips === "full" && <span className="l">{attrShort(attr!).slice(attrShort(attr!, true).length)}</span>}
+        </span>
+      )}
     </div>
   );
 });
@@ -280,6 +380,7 @@ export function DiffView() {
     const fi = files.findIndex((f) => f.path === lastPath);
     for (let k = fi + 1; k < Math.min(files.length, fi + 6); k++) want.add(files[k].path);
     if (want.size) ensureDetails([...want]);
+    noteVisibleFiles([...hl]);
     const s = getState();
     for (const p of hl) {
       const d = s.details.get(p);
@@ -398,12 +499,25 @@ export function DiffView() {
                 </div>
               );
               break;
+            case "image":
+              content = details.get(r.path) ? <ImagePreview r={r} d={details.get(r.path)!} /> : null;
+              break;
             case "note":
               content = <div className={`note ${isCursor ? "cursor" : ""} ${r.action ? "clickable" : ""}`}>{r.text}{r.action === "expand" && <span className="muted"> — click or Enter to show</span>}</div>;
               break;
-            case "gap":
-              content = <div className={`gap ${isCursor ? "cursor" : ""}`}>⋯ {r.count} unchanged line{r.count === 1 ? "" : "s"} (lines {r.from}–{r.to})</div>;
+            case "gap": {
+              const blob = r.scope ? details.get(r.path)?.newBlob : null;
+              const lines = blob ? blobs.get(blob) : undefined;
+              content = (
+                <div className={`gap ${isCursor ? "cursor" : ""}`}>
+                  <span className="gap-n">
+                    ⋯ {r.count} unchanged line{r.count === 1 ? "" : "s"} (lines {r.from}–{r.to})
+                  </span>
+                  {r.scope && lines && <Scope scope={r.scope} lines={lines} toks={getTokens(blob)} />}
+                </div>
+              );
               break;
+            }
             case "reviewedBlock":
               content = <div className={`gap reviewed ${isCursor ? "cursor" : ""}`}>✓ {r.count} reviewed line{r.count === 1 ? "" : "s"} hidden</div>;
               break;
@@ -442,7 +556,7 @@ export function DiffView() {
               const t = threads.find((x) => x.id === r.threadId);
               content = t ? (
                 <div className={`thread-row ${isCursor ? "cursor" : ""}`}>
-                  <ThreadView thread={t} />
+                  <ThreadView thread={t} where="diff" />
                 </div>
               ) : null;
               break;

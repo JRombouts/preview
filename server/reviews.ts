@@ -22,7 +22,7 @@ import {
   toRanges,
 } from "./reviewstate.ts";
 import { publish } from "./events.ts";
-import { checkoutPr, parsePrRef, repoSlug, syncPr, ensureClone } from "./github.ts";
+import { checkoutPr, gh, parsePrRef, prView, remoteSlugs, repoSlug, syncPr, ensureClone, type LocalBranch, type PrInfo } from "./github.ts";
 
 export interface ReviewRow {
   id: number;
@@ -39,7 +39,35 @@ export interface ReviewRow {
   created_at: number;
   updated_at: number;
   archived: number;
+  /** branch name of the change (PR head branch, or the local head ref) */
+  head_branch: string | null;
+  prefs: string;
+  /** the developer's repository (a path git can fetch from) whose branch `head_branch` is reviewed before pushing */
+  dev_repo: string | null;
+  /** JSON PrStatus, from the last sync with GitHub */
+  pr_status: string | null;
 }
+
+/** Where the pull request stands against the review's latest revision. */
+export interface PrStatus {
+  state: "OPEN" | "CLOSED" | "MERGED" | null;
+  draft: boolean;
+  url: string | null;
+  /** the PR's head on GitHub, and the commit the review is at */
+  prHead: string;
+  head: string;
+  /** commits in the review that are not on GitHub yet, and the reverse */
+  ahead: number;
+  behind: number;
+  diverged: boolean;
+  /** whether the developer's local branch was found (else the review follows GitHub only) */
+  local: boolean;
+  /** the latest revision has uncommitted changes (a local review of a working tree) */
+  dirty?: boolean;
+  at: number;
+}
+
+export const hasPr = (r: ReviewRow) => !!(r.gh_slug && r.pr_number);
 
 export class HttpError extends Error {
   constructor(
@@ -123,8 +151,8 @@ export async function createReview(input: CreateReviewInput): Promise<ReviewRow>
     const co = await checkoutPr(repoPath, ref, key);
     const t = now();
     const { lastInsertRowid: id } = exec(
-      `insert into reviews (title, repo_path, workdir, source, base_ref, head_ref, pr_number, pr_url, gh_slug, description, created_at, updated_at)
-       values (?, ?, ?, 'github', ?, 'WORKTREE', ?, ?, ?, ?, ?, ?)`,
+      `insert into reviews (title, repo_path, workdir, source, base_ref, head_ref, pr_number, pr_url, gh_slug, description, head_branch, created_at, updated_at)
+       values (?, ?, ?, 'github', ?, 'WORKTREE', ?, ?, ?, ?, ?, ?, ?)`,
       input.title || `#${ref.number} ${co.info.title}`,
       repoPath,
       co.workdir,
@@ -133,10 +161,13 @@ export async function createReview(input: CreateReviewInput): Promise<ReviewRow>
       co.info.url,
       ref.slug,
       co.info.body ?? "",
+      co.info.headRefName || null,
       t,
       t,
     );
     await snapshot(getReview(id), "created");
+    const { syncGithubComments } = await import("./ghcomments.ts");
+    await syncGithubComments(getReview(id));
     return getReview(id);
   }
 
@@ -234,11 +265,177 @@ async function doSnapshot(review: ReviewRow, cause: string): Promise<{ revision:
   return { revision: revision(review.id, seq), created: true };
 }
 
-export async function syncGithub(review: ReviewRow) {
-  if (review.source !== "github" || !review.gh_slug || !review.pr_number) throw new HttpError(400, "not a GitHub review");
-  const r = await syncPr(review.repo_path, review.workdir, { slug: review.gh_slug, number: review.pr_number });
+/**
+ * The developer's local branch for a PR review: in the repository recorded earlier, or else in the repository of a
+ * session linked to the review (sessions that worked on the branch). Found server-side; never taken from a request.
+ */
+async function developerBranch(review: ReviewRow): Promise<LocalBranch | null> {
+  const branch = review.head_branch;
+  if (!branch) return null;
+  const has = async (repo: string) => existsSync(repo) && (await gitFor(repo).tryRun(["rev-parse", "--verify", "-q", `refs/heads/${branch}`])) !== null;
+  if (review.dev_repo && (await has(review.dev_repo))) return { repo: review.dev_repo, branch };
+  const { reviewSessions } = await import("./provenance.ts");
+  const rs = await reviewSessions(review).catch(() => null);
+  for (const l of rs?.linked ?? []) {
+    if (!l.repo || real(l.repo.common) === real(review.repo_path)) continue;
+    if (await has(l.repo.common)) {
+      exec("update reviews set dev_repo = ? where id = ?", l.repo.common, review.id);
+      return { repo: l.repo.common, branch };
+    }
+  }
+  return null;
+}
+
+function real(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p;
+  }
+}
+
+export function prStatus(review: ReviewRow): PrStatus | null {
+  try {
+    return review.pr_status ? (JSON.parse(review.pr_status) as PrStatus) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A local review gets its branch's pull request once there is one (the developer pushed and opened it): the same
+ * review carries on, with GitHub's comments and status. Only an open PR, and not one another review already has.
+ */
+async function linkPr(review: ReviewRow): Promise<ReviewRow> {
+  if (review.source !== "local" || review.pr_number || !review.gh_slug) return review;
+  const { reviewBranch } = await import("./provenance.ts");
+  const branch = await reviewBranch(review);
+  if (!branch) return review;
+  // every GitHub remote: in a fork's checkout `origin` is the fork and the PR lives in `upstream`
+  const slugs = await remoteSlugs(gitFor(review.workdir));
+  for (const slug of [review.gh_slug, ...slugs.filter((s) => s !== review.gh_slug)]) {
+    const out = await gh(["pr", "list", "-R", slug, "--head", branch, "--state", "open", "--json", "number,url,headRefName", "--limit", "5"]).catch(() => "[]");
+    const pr = (JSON.parse(out) as { number: number; url: string; headRefName: string }[]).find((p) => p.headRefName === branch);
+    if (!pr) continue;
+    if (q1("select id from reviews where gh_slug = ? and pr_number = ? and archived = 0 and id != ?", slug, pr.number, review.id)) return review;
+    exec("update reviews set gh_slug = ?, pr_number = ?, pr_url = ?, head_branch = ? where id = ?", slug, pr.number, pr.url, branch, review.id);
+    return getReview(review.id);
+  }
+  return review;
+}
+
+/** Where the PR stands against a local review's latest revision, from the objects already in the checkout. */
+async function localPrStatus(review: ReviewRow, rev: RevisionRow, info: PrInfo | null): Promise<PrStatus> {
+  const git = gitFor(review.workdir);
+  let head = rev.head_commit;
+  if (review.head_ref === "WORKTREE") {
+    // committing exactly what the latest revision shows makes no new revision: the commit is its head now
+    const w = await git.worktreeTree().catch(() => null);
+    if (w?.head && w.tree === rev.head_tree) head = w.head;
+  }
+  const dirty = !head || rev.head_tree !== (await git.treeOf(head));
+  const count = async (...args: string[]) => Number((await git.tryRun(["rev-list", "--count", ...args]))?.trim() || 0);
+  let ahead = 0;
+  let behind = 0;
+  if (head && info) {
+    const known = (await git.tryRun(["cat-file", "-e", `${info.headRefOid}^{commit}`])) !== null;
+    if (known) {
+      // not on GitHub yet: neither in the PR nor on any remote-tracking branch (e.g. main's commits merged in)
+      ahead = await count(head, `^${info.headRefOid}`, "--not", "--remotes");
+      behind = await count(`${head}..${info.headRefOid}`);
+    } else {
+      // GitHub has commits that are not here (pushed from elsewhere): not fetched into the developer's repository
+      ahead = await count(head, "--not", "--remotes");
+      behind = -1;
+    }
+  } else if (head) ahead = await count(head, "--not", "--remotes"); // no PR yet: commits that are on no remote
+  return {
+    state: info?.state ?? null,
+    draft: !!info?.isDraft,
+    url: info?.url ?? null,
+    prHead: info?.headRefOid ?? "",
+    head: head ?? "",
+    ahead,
+    behind,
+    diverged: ahead > 0 && behind !== 0,
+    local: true,
+    dirty,
+    at: now(),
+  };
+}
+
+/** A local review and GitHub: snapshot the checkout, link the branch's PR once there is one, its state and comments. */
+async function syncLocalReview(review: ReviewRow, cause?: string) {
+  review = await linkPr(review).catch(() => review);
+  const res = await snapshot(review, cause ?? "refresh");
+  if (!review.gh_slug) return { ...res, pr: null, comments: undefined };
+  const info = hasPr(review) ? await prView({ slug: review.gh_slug, number: review.pr_number! }) : null;
+  const status = await localPrStatus(review, res.revision, info);
+  exec("update reviews set pr_status = ? where id = ?", JSON.stringify(status), review.id);
+  publish({ type: "review", reviewId: review.id });
+  if (!info) return { ...res, pr: status, comments: undefined };
+  const { syncGithubComments } = await import("./ghcomments.ts");
+  return { ...res, pr: status, comments: await syncGithubComments(review) };
+}
+
+/**
+ * The background check while a review is open: the PR's state and new comments. Never moves a checkout and never
+ * records a revision (new commits on GitHub show up as "behind"; `g p` or the session's turn brings them in).
+ */
+export async function refreshFromGithub(review: ReviewRow) {
+  if (!hasPr(review)) return;
+  const info = await prView({ slug: review.gh_slug!, number: review.pr_number! });
+  const old = prStatus(review);
+  if (!old || old.prHead !== info.headRefOid || old.state !== (info.state ?? null) || old.draft !== !!info.isDraft) {
+    const latest = revision(review.id);
+    let status: PrStatus;
+    if (review.source === "local") status = await localPrStatus(review, latest, info);
+    else {
+      const git = gitFor(review.repo_path);
+      const prefix = `refs/review/pr/${review.pr_number}`;
+      const { remoteForSlug } = await import("./github.ts");
+      const remote = (await remoteForSlug(git, review.gh_slug!)) ?? `https://github.com/${review.gh_slug}.git`;
+      await git.run(["fetch", "--no-tags", remote, `+refs/pull/${review.pr_number}/head:${prefix}/head`]); // the tool's own clone only
+      const head = latest.head_commit ?? info.headRefOid;
+      const count = async (...revs: string[]) => Number((await git.run(["rev-list", "--count", ...revs])).trim());
+      const base = (await git.revParse(`${prefix}/base`)) ? [`^${prefix}/base`] : [];
+      const ahead = head === info.headRefOid ? 0 : await count(head, `^${info.headRefOid}`, ...base);
+      const behind = head === info.headRefOid ? 0 : await count(`${head}..${info.headRefOid}`);
+      status = { ...(old ?? { local: false }), state: info.state ?? null, draft: !!info.isDraft, url: info.url, prHead: info.headRefOid, head, ahead, behind, diverged: ahead > 0 && behind > 0, at: now() };
+    }
+    exec("update reviews set pr_status = ? where id = ?", JSON.stringify(status), review.id);
+    publish({ type: "review", reviewId: review.id });
+  }
+  const { syncGithubComments } = await import("./ghcomments.ts");
+  await syncGithubComments(review);
+}
+
+export async function syncGithub(review: ReviewRow, cause?: string) {
+  if (review.source === "local") return syncLocalReview(review, cause);
+  if (!hasPr(review)) throw new HttpError(400, "not a GitHub review");
+  const local = await developerBranch(review);
+  const r = await syncPr(review.repo_path, review.workdir, { slug: review.gh_slug!, number: review.pr_number! }, local);
   if (r.info.title) exec("update reviews set description = ? where id = ?", r.info.body ?? "", review.id);
-  return snapshot(review, r.moved ? "github push" : "github sync");
+  // commits from the developer's branch that are not on GitHub yet, or what was pushed to the PR
+  const label = !r.moved ? "github sync" : r.headSha !== r.prHead ? (cause ?? "local commits") : cause ? `github push: ${cause}` : "github push";
+  const res = await snapshot(review, label);
+  const status: PrStatus = {
+    state: r.info.state ?? null,
+    draft: !!r.info.isDraft,
+    url: r.info.url ?? review.pr_url,
+    prHead: r.prHead,
+    head: r.headSha,
+    ahead: r.ahead,
+    behind: r.behind,
+    diverged: r.diverged,
+    local: !!r.localHead,
+    at: now(),
+  };
+  exec("update reviews set pr_status = ? where id = ?", JSON.stringify(status), review.id);
+  publish({ type: "review", reviewId: review.id });
+  // the PR's comments too (after the snapshot, so new commits' line numbers resolve); failures are reported, not thrown
+  const { syncGithubComments } = await import("./ghcomments.ts");
+  return { ...res, pr: status, comments: await syncGithubComments(review) };
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -574,6 +771,8 @@ export interface CommentRow {
   body: string;
   job_id: number | null;
   created_at: number;
+  /** imported from GitHub: the comment there */
+  url?: string | null;
 }
 
 export async function createThread(
@@ -636,6 +835,8 @@ export interface ThreadDTO extends ThreadRow {
   anchor: { path: string; side: "head" | "base"; line: number; lineStart: number; approx?: boolean } | null;
   outdated: boolean;
   jobs: { id: number; agent: string; status: string }[];
+  /** the developer's session's proposed reply on GitHub (see proposeGithubReply): `text` is exactly what would be posted */
+  github_draft: { author: string; body: string; text: string; inline: boolean; created_at: number; updated_at: number } | null;
 }
 
 /** All threads of a review, re-anchored onto the given revision. */
@@ -652,6 +853,16 @@ export async function threadsFor(review: ReviewRow, seq: number | null): Promise
     "select id, agent, status, thread_id from jobs where review_id = ? order by id",
     review.id,
   );
+  // inline: the reply goes into the review comment's thread on GitHub (else it is a new conversation comment)
+  type Draft = NonNullable<ThreadDTO["github_draft"]>;
+  const drafts = new Map<number, Draft>();
+  for (const d of q<Omit<Draft, "inline"> & { thread_id: number; inline: number }>(
+    `select d.thread_id, d.author, d.body, d.text, d.created_at, d.updated_at,
+            exists (select 1 from github_comments g where g.thread_id = d.thread_id and g.gh_kind = 'review_comment') as inline
+       from github_drafts d join threads t on t.id = d.thread_id where t.review_id = ?`,
+    review.id,
+  ))
+    drafts.set(d.thread_id, { author: d.author, body: d.body, text: d.text, inline: !!d.inline, created_at: d.created_at, updated_at: d.updated_at });
   const byThread = new Map<number, CommentRow[]>();
   for (const c of comments) {
     let a = byThread.get(c.thread_id);
@@ -687,13 +898,24 @@ export async function threadsFor(review: ReviewRow, seq: number | null): Promise
       }
       outdated = !anchor || !!anchor.approx;
     }
-    out.push({ ...t, comments: byThread.get(t.id) ?? [], anchor, outdated, jobs: jobs.filter((j) => j.thread_id === t.id) });
+    out.push({ ...t, comments: byThread.get(t.id) ?? [], anchor, outdated, jobs: jobs.filter((j) => j.thread_id === t.id), github_draft: drafts.get(t.id) ?? null });
   }
   return out;
 }
 
 export function setThreadStatus(id: number, status: "open" | "resolved") {
   exec("update threads set status = ?, updated_at = ? where id = ?", status, now(), id);
+}
+
+/**
+ * A reply in a thread. Only the reviewer resolves threads, after checking the answer: the session's (or any other
+ * author's) reply leaves it open for that, and reopens a resolved thread (a correction must not stay hidden).
+ */
+export function replyInThread(t: ThreadRow, author: string, body: string, resolve = false): CommentRow {
+  const comment = addComment(t.id, author, body);
+  if (resolve && author === "me") setThreadStatus(t.id, "resolved");
+  else if (t.status === "resolved") setThreadStatus(t.id, "open");
+  return comment;
 }
 
 export function reviewKey(review: ReviewRow): string {

@@ -1,8 +1,9 @@
 // Navigation model shared by the diff view and keyboard commands: the flattened rows, the cursor, and
 // selection-aware targets for marks, comments and explanations.
 
-import { ComposerTarget, MarkTarget, ensureDetails, getState, setState } from "./store";
+import { ComposerTarget, MarkTarget, ensureDetails, getState, setState, toast } from "./store";
 import type { Row } from "./rows";
+import type { Thread } from "./types";
 
 interface NavModel {
   rows: Row[];
@@ -91,7 +92,17 @@ export function nextFile(dir: 1 | -1) {
   if (target !== undefined) setCursor(target, { align: "start" });
 }
 
+/** Whether a file is part of the diff on screen (while the file list is still loading, assume it is). */
+function inDiff(path: string): boolean {
+  const { files } = getState();
+  return !files.length || files.some((f) => f.path === path);
+}
+
 export function gotoFile(path: string, line?: number, side: "head" | "base" = "head") {
+  if (!inDiff(path)) {
+    toast(`${path} is not in this diff`, "info");
+    return;
+  }
   const s = getState();
   if (s.collapsed.has(path)) {
     const collapsed = new Set(s.collapsed);
@@ -119,6 +130,39 @@ export function gotoFile(path: string, line?: number, side: "head" | "base" = "h
       return;
     }
     setCursor(i, { align: line ? "center" : "start" });
+  };
+  go();
+}
+
+/**
+ * Bring a thread itself into view and highlight it: its row in the diff, or, for a thread on the whole change set or
+ * on a file that is not in this diff (e.g. a GitHub comment on a file a later commit removed), its place in the
+ * Threads tab.
+ */
+export function gotoThread(t: Pick<Thread, "id" | "path" | "anchor">) {
+  const path = t.anchor?.path ?? t.path;
+  const shown = !!path && inDiff(path);
+  const focus = () => setState({ focusThread: { id: t.id, nonce: Date.now(), where: shown ? "diff" : "threads" } });
+  if (!shown) {
+    setState({ panel: "threads" });
+    focus();
+    return;
+  }
+  const s = getState();
+  if (s.collapsed.has(path)) {
+    const collapsed = new Set(s.collapsed);
+    collapsed.delete(path);
+    setState({ collapsed });
+  }
+  ensureDetails([path]);
+  const go = (attempt = 0) => {
+    const i = nav.index.get(`${path}|thread|${t.id}`);
+    if (i !== undefined) {
+      nav.scrollToIndex(i, "center");
+      focus(); // the thread then scrolls itself fully into view once it is on screen
+    } else if (attempt < 25) setTimeout(() => go(attempt + 1), 80);
+    else if (t.anchor) gotoFile(t.anchor.path, t.anchor.line, t.anchor.side); // not shown (e.g. to-do mode): its line
+    else gotoFile(path);
   };
   go();
 }

@@ -3,13 +3,20 @@
 
 import type { FileDetail, FileEntry, Hunk, Thread } from "./types";
 import type { ComposerTarget } from "./store";
+import { familyOf, scopeAt } from "./scope";
 
 export type Row =
   | { t: "file"; key: string; path: string }
   | { t: "placeholder"; key: string; path: string; est: number }
   | { t: "note"; key: string; path: string; text: string; action?: "expand" | "load"; }
-  | { t: "gap"; key: string; path: string; gapId: string; count: number; from: number; to: number; oldFrom: number }
+  | {
+      t: "gap"; key: string; path: string; gapId: string; count: number; from: number; to: number; oldFrom: number;
+      /** enclosing class / function / section of the code below the gap (new-side line numbers, outermost first) */
+      scope?: number[];
+    }
   | { t: "hunk"; key: string; path: string; block: number; text: string }
+  /** before / after previews of an image (either side null when the file was added / deleted / not an image) */
+  | { t: "image"; key: string; path: string; old: { sha: string; ext: string } | null; new: { sha: string; ext: string } | null }
   | { t: "line"; key: string; path: string; kind: "ctx" | "add" | "del"; o: number; n: number; block: number }
   | { t: "ghost"; key: string; path: string; text: string; line: number; fromRev: number; first: boolean }
   | { t: "reviewedBlock"; key: string; path: string; block: number; count: number }
@@ -18,6 +25,13 @@ export type Row =
   | { t: "end"; key: string; path: string };
 
 export const LINE_H = 20;
+export const IMAGE_ROW_H = 300;
+
+/** Extensions previewed as images; the server serves exactly these (IMAGE_TYPES in server/app.ts). */
+export function imageExt(path: string | null | undefined): string | null {
+  const m = path ? /\.(png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i.exec(path) : null;
+  return m ? m[1].toLowerCase() : null;
+}
 
 export function lineKey(path: string, kind: "ctx" | "add" | "del", o: number, n: number) {
   return kind === "del" ? `${path}|d|${o}` : kind === "add" ? `${path}|a|${n}` : `${path}|c|${n}`;
@@ -78,6 +92,23 @@ function build(f: FileEntry, d: FileDetail | undefined, oldLines: string[] | und
   if (o.collapsed || (o.hideReviewed && f.total > 0 && f.reviewed === f.total && !d?.ghosts.length)) {
     pushFileLevelThreads();
     return { rows, blocks };
+  }
+  // Images: a preview first (for an SVG the source diff follows it).
+  if (imageExt(p) || (d && imageExt(d.oldPath))) {
+    if (!d) {
+      rows.push({ t: "placeholder", key: `${p}|ph`, path: p, est: IMAGE_ROW_H });
+      return { rows, blocks };
+    }
+    const oe = imageExt(d.oldPath || p);
+    const ne = imageExt(p);
+    const old = d.oldBlob && oe ? { sha: d.oldBlob, ext: oe } : null;
+    const nw = d.newBlob && ne ? { sha: d.newBlob, ext: ne } : null;
+    if (old || nw) rows.push({ t: "image", key: `${p}|image`, path: p, old, new: nw });
+    if (f.binary) {
+      pushFileLevelThreads();
+      rows.push({ t: "end", key: `${p}|end`, path: p });
+      return { rows, blocks };
+    }
   }
   if (f.binary) {
     rows.push({ t: "note", key: `${p}|note`, path: p, text: "Binary file" });
@@ -169,8 +200,17 @@ function build(f: FileEntry, d: FileDetail | undefined, oldLines: string[] | und
       );
   };
 
+  // What the reader is about to see below a collapsed run: the scope of the next change (or of the first
+  // visible line, when what follows is a thread or a ghost), minus the parts still visible as context.
+  const family = familyOf(p);
+  const scopeBelow = (gapEnd: number, target: number, gone?: string[]) => {
+    if (!family || target > NL.length + 1) return undefined;
+    const s = scopeAt(NL, family, target, gone).filter((l) => l <= gapEnd);
+    return s.length ? s : undefined;
+  };
+
   let gapCounter = 0;
-  const emitContext = (nFrom: number, nTo: number, oFrom: number) => {
+  const emitContext = (nFrom: number, nTo: number, oFrom: number, next?: { line: number; gone?: string[] }) => {
     // context lines [nFrom, nTo] (new side) with old numbers starting at oFrom; collapse invisible runs
     let n = nFrom;
     while (n <= nTo) {
@@ -194,7 +234,10 @@ function build(f: FileEntry, d: FileDetail | undefined, oldLines: string[] | und
           emitGhosts(k);
         }
       } else {
-        rows.push({ t: "gap", key: gapId, path: p, gapId, count: e - n + 1, from: n, to: e, oldFrom: oFrom + (n - nFrom) });
+        let k = e + 1;
+        while (k <= nTo && isVisible(k)) k++;
+        const scope = k > nTo && next ? scopeBelow(e, next.line, next.gone) : e < nTo ? scopeBelow(e, e + 1) : undefined;
+        rows.push({ t: "gap", key: gapId, path: p, gapId, count: e - n + 1, from: n, to: e, oldFrom: oFrom + (n - nFrom), scope });
       }
       n = e + 1;
     }
@@ -206,7 +249,9 @@ function build(f: FileEntry, d: FileDetail | undefined, oldLines: string[] | und
   hunks.forEach((h, bi) => {
     const of = hunkOldFrom(h);
     const nf = hunkNewFrom(h);
-    emitContext(n, nf - 1, ol);
+    // a pure deletion has no line of its own on the new side: its indentation comes from the deleted text
+    const gone = h.newCount === 0 ? OL.slice(of - 1, of - 1 + h.oldCount) : undefined;
+    emitContext(n, nf - 1, ol, { line: nf, gone });
     if (reviewedHunk[bi]) {
       rows.push({ t: "reviewedBlock", key: `${p}|rb|${bi}`, path: p, block: bi, count: h.oldCount + h.newCount });
     } else {
@@ -227,7 +272,6 @@ function build(f: FileEntry, d: FileDetail | undefined, oldLines: string[] | und
     ol = of + h.oldCount;
   });
   emitContext(n, NL.length, ol);
-  void OL;
   rows.push({ t: "end", key: `${p}|end`, path: p });
   return { rows, blocks };
 }
@@ -238,6 +282,8 @@ export function estimateRow(r: Row): number {
       return 38;
     case "placeholder":
       return r.est;
+    case "image":
+      return IMAGE_ROW_H;
     case "thread":
       return 140;
     case "composer":

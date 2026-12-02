@@ -1,18 +1,23 @@
 import { useState } from "react";
-import { explain, gotoRevision, savePref, setCompare, setDefaultAgent, setState, useStore } from "../store";
+import { explain, gotoRevision, reply, savePref, setCompare, setDefaultAgent, setState, useStore } from "../store";
 import { Markdown } from "./Markdown";
-import { Composer, ThreadView, AgentChip } from "./Thread";
+import { Composer, ThreadView, AgentChip, githubHandoff, isReviewSummary, pendingGithub } from "./Thread";
 import { gotoFile } from "../nav";
 import { formatKey } from "../commands";
+import { SessionPanel } from "./Session";
+import { RepoMap } from "./RepoMap";
+import { NextSteps } from "./NextSteps";
 
 export function Panel() {
   const panel = useStore((s) => s.panel);
   const width = useStore((s) => s.panelWidth);
+  const sess = useStore((s) => s.sessions);
   if (!panel) return null;
+  const live = sess?.sessions.some((x) => x.busy);
   return (
     <aside className="panel" style={{ width }}>
       <div className="tabs">
-        {(["overview", "threads", "activity"] as const).map((p) => (
+        {(["overview", "threads", "session", "activity"] as const).map((p) => (
           <button
             key={p}
             className={`tab ${panel === p ? "on" : ""}`}
@@ -21,7 +26,8 @@ export function Panel() {
               setState({ panel: p });
             }}
           >
-            {p === "overview" ? "Overview" : p === "threads" ? "Threads" : "Agents"}
+            {p === "overview" ? "Overview" : p === "threads" ? "Threads" : p === "session" ? "Session" : "Agents"}
+            {p === "session" && sess && sess.sessions.length > 0 && <span className={`live-dot ${live ? "busy" : ""}`} title={live ? "the authoring session is working" : "linked"} />}
           </button>
         ))}
         <span className="spacer" />
@@ -29,7 +35,8 @@ export function Panel() {
           ✕
         </button>
       </div>
-      <div className="panel-body">{panel === "overview" ? <Overview /> : panel === "threads" ? <Threads /> : <Activity />}</div>
+      {/* keyed by tab: each tab opens at its top (Next steps stays in reach after a "Go to" in the Threads tab) */}
+      <div className="panel-body" key={panel}>{panel === "overview" ? <Overview /> : panel === "threads" ? <Threads /> : panel === "session" ? <SessionPanel /> : <Activity />}</div>
     </aside>
   );
 }
@@ -54,12 +61,12 @@ function Overview() {
     <div className="overview">
       <section>
         <div className="muted small">
-          {review.source === "github" ? (
-            <a href={review.pr_url ?? "#"} target="_blank" rel="noreferrer">
+          {review.source === "local" && review.repo_path}
+          {review.source === "local" && review.pr_url && " · "}
+          {review.pr_url && (
+            <a href={review.pr_url} target="_blank" rel="noreferrer">
               {review.gh_slug}#{review.pr_number}
             </a>
-          ) : (
-            review.repo_path
           )}
         </div>
         <div className="kv small">
@@ -86,6 +93,13 @@ function Overview() {
         <div className="small muted">
           {files.length} files{moveBlocks ? ` · ${moveBlocks} moved blocks detected` : ""} · generated files excluded from progress
         </div>
+      </section>
+
+      <NextSteps />
+
+      <section>
+        <h4>Where it lands</h4>
+        <RepoMap />
       </section>
 
       {review.description?.trim() && (
@@ -171,8 +185,23 @@ function Overview() {
 
 function Threads() {
   const threads = useStore((s) => s.threads);
+  const sessions = useStore((s) => s.sessions);
   const [show, setShow] = useState<"open" | "all">("open");
-  const list = threads.filter((t) => show === "all" || t.status === "open");
+  const [sending, setSending] = useState(false);
+  // the thread last gone to stays listed even when resolved (e.g. a GitHub comment still to answer there)
+  const focused = useStore((s) => (s.focusThread?.where === "threads" ? s.focusThread.id : null));
+  const list = threads.filter((t) => show === "all" || t.status === "open" || t.id === focused);
+  // review summaries ("Review done") keep their own button but are not part of "send all"
+  const gh = threads.map((t) => [t, pendingGithub(t, sessions?.prefs.ghLogin).filter((c) => !isReviewSummary(c))] as const).filter(([, cs]) => cs.length > 0);
+  const session = sessions?.sessions.find((x) => x.current) ?? sessions?.sessions[0];
+  const sendAll = async () => {
+    setSending(true);
+    try {
+      for (const [t, cs] of gh) await reply(t.id, githubHandoff(cs));
+    } finally {
+      setSending(false);
+    }
+  };
   return (
     <div>
       <div className="row-flex">
@@ -183,9 +212,14 @@ function Threads() {
           All ({threads.length})
         </button>
       </div>
+      {gh.length > 0 && session && (
+        <button className="mini bulk-send" disabled={sending} title="Quote each GitHub comment you have not answered yet to your session, one hand-off per thread" onClick={() => void sendAll()}>
+          {sending ? "Sending…" : `Send ${gh.length} GitHub comment thread${gh.length === 1 ? "" : "s"} to your session «${session.title}»`}
+        </button>
+      )}
       {list.length === 0 && <p className="muted small">No threads. Press <kbd>C</kbd> on a line to comment, <kbd>A</kbd> to ask an agent.</p>}
       {[...list].reverse().map((t) => (
-        <ThreadView key={t.id} thread={t} compact />
+        <ThreadView key={t.id} thread={t} compact where="threads" />
       ))}
     </div>
   );

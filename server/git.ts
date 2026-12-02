@@ -6,7 +6,7 @@
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, rmSync, statSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -210,8 +210,14 @@ export class Git {
     const idx = path.join(tmp, "index");
     try {
       const realIdx = path.join(gitDir, "index");
-      // Copying the real index keeps stat info, so `add -A` only rehashes files that actually changed.
-      if (existsSync(realIdx)) copyFileSync(realIdx, idx);
+      // Copying the real index keeps stat info, so `add -A` only rehashes files that actually changed. The copy keeps
+      // the index's mtime too: git rechecks "racily clean" entries (as new as the index) by content, which catches a
+      // same-size edit made in the same second as the last commit.
+      if (existsSync(realIdx)) {
+        copyFileSync(realIdx, idx);
+        const st = statSync(realIdx);
+        utimesSync(idx, st.atime, st.mtime);
+      }
       else if (head) await this.run(["read-tree", head], { env: { GIT_INDEX_FILE: idx } });
       await this.run(["add", "-A", "--ignore-errors", "."], { env: { GIT_INDEX_FILE: idx }, allowFail: true });
       const tree = (await this.run(["write-tree"], { env: { GIT_INDEX_FILE: idx } })).trim();

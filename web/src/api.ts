@@ -1,4 +1,4 @@
-import type { Agent, FileDetail, FileEntry, Job, Review, Revision, Template, Thread } from "./types";
+import type { Agent, Attr, RepoMapInfo, FileDetail, FileEntry, Job, ProvRange, Review, Revision, SessionsInfo, Template, Thread, TurnDetailInfo } from "./types";
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
@@ -29,7 +29,8 @@ export const api = {
   createReview: (b: { repoPath?: string; base?: string; head?: string; pr?: string; title?: string }) => req<Review>("POST", "/api/reviews", b),
   archiveReview: (id: number) => req("DELETE", `/api/reviews/${id}`),
   review: (id: number) => req<{ review: Review; revisions: Revision[] }>("GET", `/api/reviews/${id}`),
-  refresh: (id: number, github = false) => req<{ seq: number; created: boolean }>("POST", `/api/reviews/${id}/refresh`, { github }),
+  refresh: (id: number, github = false) =>
+    req<{ seq: number; created: boolean; comments: { added: number; updated: number; error?: string } | null }>("POST", `/api/reviews/${id}/refresh`, { github }),
   files: (id: number, o: { rev: number; ws: boolean; compare: number | null }) =>
     req<{ revision: Revision; files: FileEntry[]; moveBlocks: number; dropped: { path: string }[]; progress: { total: number; reviewed: number; fresh: number } }>(
       "GET",
@@ -45,7 +46,10 @@ export const api = {
     id: number,
     b: { rev: number; path?: string | null; side?: "head" | "base" | null; lineStart?: number | null; lineEnd?: number | null; body: string; mode?: string },
   ) => req<{ thread: Thread; jobs: number[] }>("POST", `/api/reviews/${id}/threads`, b),
-  reply: (tid: number, body: string, mode?: string) => req<{ jobs: number[] }>("POST", `/api/threads/${tid}/comments`, { body, mode }),
+  reply: (tid: number, body: string, mode?: string, github = false, opts: { verbatim?: boolean; replacesDraft?: string } = {}) =>
+    req<{ jobs: number[] }>("POST", `/api/threads/${tid}/comments`, { body, mode, github, ...opts }),
+  postDraft: (tid: number, text: string) => req("POST", `/api/threads/${tid}/github-draft/post`, { text }),
+  discardDraft: (tid: number) => req("DELETE", `/api/threads/${tid}/github-draft`),
   setThread: (tid: number, status: "open" | "resolved") => req("PATCH", `/api/threads/${tid}`, { status }),
   deleteThread: (tid: number) => req("DELETE", `/api/threads/${tid}`),
   explain: (
@@ -56,7 +60,17 @@ export const api = {
   templates: () => req<Template[]>("GET", "/api/templates"),
   jobs: (id: number) => req<Job[]>("GET", `/api/reviews/${id}/jobs`),
   cancelJob: (jid: number) => req("POST", `/api/jobs/${jid}/cancel`),
+  sessions: (id: number) => req<SessionsInfo>("GET", `/api/reviews/${id}/sessions`),
+  setSession: (id: number, sid: string, state: "pinned" | "hidden" | null) => req("POST", `/api/reviews/${id}/sessions/${sid}`, { state }),
+  setPrefs: (id: number, prefs: { author?: string; ghNoReply?: { thread: number; on: boolean } }) => req("POST", `/api/reviews/${id}/prefs`, prefs),
+  turn: (id: number, sid: string, idx: number) => req<TurnDetailInfo>("GET", `/api/reviews/${id}/turns/${sid}/${idx}`),
+  provenance: (id: number, o: { rev: number; paths: string[] }) =>
+    req<{ rev: number; files: Record<string, { ranges: ProvRange[] }>; attrs: Record<string, Attr> }>("POST", `/api/reviews/${id}/provenance`, o),
+  repoMap: (id: number, o: { rev: number; paths: string[] }) => req<RepoMapInfo>("POST", `/api/reviews/${id}/repomap`, o),
 };
+
+/** A blob served as an image (only image types; see the route in server/app.ts). */
+export const imageUrl = (reviewId: number, sha: string, ext: string) => `/api/reviews/${reviewId}/image/${sha}?type=${ext}`;
 
 const blobCache = new Map<string, Promise<string[]>>();
 export function fetchBlob(reviewId: number, sha: string): Promise<string[]> {

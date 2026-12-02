@@ -129,13 +129,85 @@ create table if not exists jobs (
   created_at integer not null,
   finished_at integer
 );
+
+-- Claude Code sessions linked to a review. Discovery is automatic (same repository + branch); this table only
+-- holds the reviewer's overrides.
+create table if not exists review_sessions (
+  review_id integer not null references reviews(id) on delete cascade,
+  session_id text not null,
+  state text not null,             -- 'pinned' | 'hidden'
+  primary key (review_id, session_id)
+);
+
+-- What the developer's main session has already been told about (UserPromptSubmit hook / MCP), per review.
+create table if not exists session_inbox (
+  review_id integer not null references reviews(id) on delete cascade,
+  session_key text not null,       -- Claude Code session id, or 'cwd:<dir>'
+  last_comment_id integer not null default 0,
+  primary key (review_id, session_key)
+);
+
+-- Comments imported from the pull request on GitHub (read-only mirror; nothing is posted back).
+create table if not exists github_comments (
+  review_id integer not null references reviews(id) on delete cascade,
+  gh_kind text not null,           -- 'review_comment' | 'issue_comment' | 'review'
+  gh_id integer not null,
+  thread_id integer not null references threads(id) on delete cascade,
+  comment_id integer not null references comments(id) on delete cascade,
+  gh_updated text,
+  gh_resolved integer,             -- GitHub's resolved state of the thread, as last seen (root comments)
+  primary key (review_id, gh_kind, gh_id)
+);
+
+-- The developer's session's proposed reply to a GitHub comment thread (one per thread). Never posted by itself:
+-- the reviewer sees its text, exactly what would be posted, and posts it, edits it or discards it.
+create table if not exists github_drafts (
+  thread_id integer primary key references threads(id) on delete cascade,
+  author text not null,
+  body text not null,              -- as the session wrote it
+  text text not null,              -- exactly what would be posted (a conversation reply starts with a quote)
+  created_at integer not null,
+  updated_at integer not null
+);
+
+-- Sessions this tool started itself (agent jobs, forks): never mistaken for an authoring session.
+create table if not exists spawned_sessions (
+  session_id text primary key,
+  review_id integer,
+  created_at integer not null
+);
 `;
+
+/** Columns added after the first release (create table if not exists does not alter existing tables). */
+const COLUMNS: [table: string, column: string, def: string][] = [
+  ["reviews", "head_branch", "text"],
+  ["reviews", "prefs", "text not null default '{}'"],
+  ["session_inbox", "last_job_id", "integer not null default 0"],
+  ["comments", "url", "text"],
+  // the developer's repository for a PR review (its local branch is reviewed before it is pushed)
+  ["reviews", "dev_repo", "text"],
+  // JSON: where the PR stands on GitHub against the review (see PrStatus in reviews.ts)
+  ["reviews", "pr_status", "text"],
+];
 
 export function getDb(): DB {
   if (db) return db;
   const file = process.env.REVIEW_DB || path.join(dataDir(), "review.db");
   db = new DatabaseSync(file);
   db.exec(SCHEMA);
+  for (const [table, column, def] of COLUMNS) {
+    const cols = db.prepare(`pragma table_info(${table})`).all() as { name: string }[];
+    if (!cols.some((c) => c.name === column)) db.exec(`alter table ${table} add column ${column} ${def}`);
+  }
+  // Sessions started by agent jobs before spawned_sessions existed.
+  for (const r of db.prepare("select review_id, agent_sessions from threads where agent_sessions != '{}'").all() as { review_id: number; agent_sessions: string }[]) {
+    try {
+      for (const sid of Object.values(JSON.parse(r.agent_sessions) as Record<string, string>))
+        if (/^[0-9a-f-]{36}$/.test(sid)) db.prepare("insert or ignore into spawned_sessions (session_id, review_id, created_at) values (?, ?, ?)").run(sid, r.review_id, Date.now());
+    } catch {
+      /* ignore malformed */
+    }
+  }
   return db;
 }
 

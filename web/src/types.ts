@@ -19,6 +19,10 @@ export interface Review {
   description: string | null;
   created_at: number;
   updated_at: number;
+  head_branch?: string | null;
+  dev_repo?: string | null;
+  /** JSON PrStatus (server/reviews.ts), from the last sync with GitHub */
+  pr_status?: string | null;
   revs?: number;
   last_added?: number;
   last_deleted?: number;
@@ -100,6 +104,8 @@ export interface Comment {
   body: string;
   job_id: number | null;
   created_at: number;
+  /** imported from GitHub: the comment there */
+  url?: string | null;
 }
 
 export interface Thread {
@@ -118,6 +124,9 @@ export interface Thread {
   anchor: { path: string; side: "head" | "base"; line: number; lineStart: number; approx?: boolean } | null;
   outdated: boolean;
   jobs: { id: number; agent: string; status: string }[];
+  /** the developer's session's proposed reply on GitHub: `text` is exactly what would be posted; `inline`: into the
+   * review comment's thread there (else a new comment on the PR's conversation) */
+  github_draft: { author: string; body: string; text: string; inline: boolean; created_at: number; updated_at: number } | null;
 }
 
 export interface Job {
@@ -152,4 +161,86 @@ export interface Template {
   mode: "read" | "edit" | "exec";
   scopes: ("changeset" | "file" | "lines")[];
   hint: string;
+}
+
+// ---- authoring sessions & provenance ----
+
+export interface SessionInfo {
+  sid: string;
+  title: string;
+  state: "auto" | "pinned";
+  cwd: string | null;
+  checkout: string | null;
+  sameCheckout: boolean;
+  firstTs: number | null;
+  lastTs: number | null;
+  turns: number;
+  branchTurns: number;
+  live: boolean;
+  busy: boolean;
+  current: boolean;
+  version: string | null;
+}
+
+export interface TurnInfo {
+  key: string;
+  sid: string;
+  idx: number;
+  session: string;
+  start: number;
+  end: number | null;
+  prompt: string;
+  label?: string;
+  final: string;
+  files: string[];
+  tools: Record<string, number>;
+  bash: number;
+  interrupted: boolean;
+  onBranch: boolean;
+  branch: string | null;
+  model: string | null;
+}
+
+export interface TurnDetailInfo extends TurnInfo {
+  texts: string[];
+  bashCommands: string[];
+  edits: { file: string; tool: string; ts: number; lines: number }[];
+}
+
+export interface SessionsInfo {
+  branch: string | null;
+  prefs: { author?: "auto" | "fork" | "digest" | "off"; ghLogin?: string; ghNoReply?: number[] };
+  sessions: SessionInfo[];
+  turns: TurnInfo[];
+  candidates: { sid: string; cwd: string | null; mtimeMs: number; size: number; state: string }[];
+  /** per session id (or "cwd:<dir>"): comments up to this id have been delivered to it */
+  deliveredBy?: Record<string, number>;
+}
+
+export interface Attr {
+  key: string;
+  kind: "turn" | "job" | "rev" | "commit";
+  label: string;
+  summary?: string;
+  ts: number | null;
+  sid?: string;
+  turn?: number;
+  session?: string;
+  onBranch?: boolean;
+  job?: number;
+  rev?: number;
+  commit?: string;
+}
+
+export type Via = "r" | "e" | "c" | "s";
+export type ProvRange = [number, number, string, Via];
+
+export interface RepoMapInfo {
+  rev: number;
+  /** [dir ("" = root), weight of its direct files that were not asked about, their count] */
+  dirs: [string, number, number][];
+  /** [bytes, map weight] per asked-about path */
+  sizes: Record<string, [number, number]>;
+  estimated: number;
+  files: number;
 }
