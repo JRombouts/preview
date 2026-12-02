@@ -1110,7 +1110,8 @@ a.gh-tag:hover {
   position: relative;
   background: var(--bg2);
   border-radius: 6px;
-  padding: 8px;
+  /* room above the diagram for the "source" button */
+  padding: 32px 8px 8px;
   overflow: auto;
   margin: 6px 0;
 }

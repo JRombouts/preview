@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { explain, gotoRevision, reply, savePref, setCompare, setDefaultAgent, setState, useStore } from "../store";
+import { tildify } from "../paths";
 import { Markdown } from "./Markdown";
 import { Composer, ThreadView, AgentChip, githubHandoff, isReviewSummary, pendingGithub } from "./Thread";
 import { gotoFile } from "../nav";
@@ -61,7 +62,7 @@ function Overview() {
     <div className="overview">
       <section>
         <div className="muted small">
-          {review.source === "local" && review.repo_path}
+          {review.source === "local" && tildify(review.repo_path)}
           {review.source === "local" && review.pr_url && " · "}
           {review.pr_url && (
             <a href={review.pr_url} target="_blank" rel="noreferrer">

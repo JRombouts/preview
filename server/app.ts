@@ -4,6 +4,7 @@
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { existsSync, readFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gitFor } from "./git.ts";
@@ -351,6 +352,8 @@ export function createApp(opts: AppOptions = {}) {
   });
 
   // ---- agents & jobs ---------------------------------------------------------------------------------
+  // the home directory, so the UI can show paths under it as ~/…
+  app.get("/api/info", (c) => c.json({ home: os.homedir() }));
   app.get("/api/agents", (c) => c.json(agentInfos()));
   app.get("/api/reviews/:id/jobs", (c) => c.json(listJobs(Number(c.req.param("id")))));
   app.post("/api/jobs/:jid/cancel", (c) => {

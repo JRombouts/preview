@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { ensureProvForSessionTab, setAuthorPref, setSessionLink, setState, setTurnFocus, toggleProv, useStore } from "../store";
+import { tildify } from "../paths";
 import type { Attr, TurnDetailInfo, TurnInfo, Via } from "../types";
 import { gotoFile } from "../nav";
 import { Markdown } from "./Markdown";
@@ -150,9 +151,10 @@ export function SessionPanel() {
                 </button>
               </div>
               <div className="small muted">
-                {s.cwd} · {s.branchTurns} of {s.turns} turns on this branch · last active {ago(s.lastTs)}
-                {s.current && <span className="tag ok">current context is this branch</span>}
-                {s.sameCheckout && <span className="tag">same checkout: one revision per turn</span>}
+                {s.cwd ? tildify(s.cwd) : null} · {s.branchTurns} of {s.turns} turns on this branch · last active {ago(s.lastTs)}
+                {/* spaces between the tags: a line may break there */}
+                {s.current && <> <span className="tag ok">current context is this branch</span></>}
+                {s.sameCheckout && <> <span className="tag">same checkout: one revision per turn</span></>}
               </div>
             </div>
           ))}
@@ -218,7 +220,7 @@ export function SessionPanel() {
             info.candidates.map((c) => (
               <div key={c.sid} className="row small cand">
                 <span className="ellipsis muted" title={c.sid}>
-                  {c.cwd} · {ago(c.mtimeMs)}
+                  {c.cwd ? tildify(c.cwd) : null} · {ago(c.mtimeMs)}
                   {c.state === "hidden" ? " · hidden" : ""}
                 </span>
                 <span className="spacer" />

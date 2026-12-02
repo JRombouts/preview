@@ -6,6 +6,7 @@ import { CommandPalette, HelpOverlay } from "./components/CommandPalette";
 import { handleKey } from "./commands";
 import { useStore } from "./store";
 import "./styles.css";
+import { setHome } from "./paths";
 
 try {
   const t = JSON.parse(localStorage.getItem("review.theme") ?? "null");
@@ -54,8 +55,14 @@ function App() {
   );
 }
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+// render once the home directory is known (paths under it show as ~/…); a failed lookup just shows full paths
+void fetch("/api/info")
+  .then((r) => (r.ok ? r.json() : null))
+  .then((i: { home?: string } | null) => setHome(i?.home ?? null), () => {})
+  .finally(() =>
+    createRoot(document.getElementById("root")!).render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+    ),
+  );

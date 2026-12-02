@@ -3,6 +3,8 @@
 A local web app for reviewing (mostly agent-written) change sets. It is optimised for one thing: human
 understanding of what changed, and of what changed **since you last looked**.
 
+![A review in preview: the file tree with review progress, the diff with a colleague's GitHub comment and your session's draft reply, and Next steps](docs/screenshots/overview.png)
+
 * **Per-line review tracking that survives agent edits.** Lines are reviewed, unreviewed, *new since your review*,
   or *seen*. Agent rewrites, rebases, amends and renames are handled; code removed after you reviewed it shows up
   struck through.
@@ -59,6 +61,52 @@ Without `npm link`: `node bin/preview.js .` Any other MCP client: a stdio server
 
 Development: `npm run dev` runs the API (port 4317) plus Vite with hot reload (port 5173).
 Tests: `npm test`. Typecheck: `npm run typecheck`.
+
+## A tour
+
+The screenshots show a made-up project: a shop backend where a Claude Code session added rate limiting to checkout.
+
+**1. Open a review.** `preview .` in a repository opens its working tree against the default branch: the file tree
+with each file's progress on the left, the diff in the middle, and the Overview on the right. Read a change and press
+`r` (or Space): it is marked reviewed and the cursor moves to the next unreviewed change. When the code changes later,
+only the lines that are new since you reviewed them light up again. Collapsed unchanged lines say which function or section the next
+change is in, and changed images show before and after:
+
+<img src="docs/screenshots/image-preview.png" width="560" alt="An SVG's preview before and after the change">
+
+**2. Ask an agent.** Select lines and press `a`, or write `@claude` / `@codex` in a comment. The agent answers in the
+thread, and **Explain** gives explanations, diagrams, tours and risks for a selection, a file or the whole change:
+
+<img src="docs/screenshots/explain.png" width="560" alt="@claude explains the token bucket's refill logic with a flowchart">
+
+**3. Hand changes to your own session.** A comment without an agent mention is for the session that wrote the code
+(Claude Code or Codex): it reads it through the MCP tools, and the prompt hook tells it on its next prompt. When an
+agent proposes a change, its `@session` block is the hand-off. The session makes the change, commits, and replies
+with what it did; the new revision shows up for review, and you resolve the thread once you've checked it:
+
+<img src="docs/screenshots/handoff.png" width="560" alt="A question to @claude, its hand-off to the session, delivered, and the session's answer with its commit">
+
+**4. Follow Next steps.** The Overview says what needs you, in order: threads to decide, your session's answers to
+check, what to hand over, when to push, and GitHub comments to answer. `m` jumps to the next thread that needs you.
+
+<img src="docs/screenshots/next-steps.png" width="380" alt="Next steps: threads to decide, an answer to check, an item waiting for the session, a GitHub reply">
+
+**5. Pull requests.** `preview --pr <url>` reviews a pull request, and a local review picks up its PR once it exists.
+Colleagues' comments come in as threads. Your session can draft the reply; you see exactly what would be posted, and
+nothing goes to GitHub until you click **Post on GitHub**:
+
+<img src="docs/screenshots/github-draft.png" width="560" alt="A colleague's GitHub comment with the session's draft reply, shown exactly as it would be posted">
+
+**6. Know where the code came from.** The Session tab lists the session's turns on this branch: what was asked, how
+long it took, and how many of the change's lines each turn wrote. The chips in the diff (`T1 · Add rate limiting…`)
+say which request produced each line.
+
+<img src="docs/screenshots/session.png" width="380" alt="The Session tab: the session's three turns on this branch">
+
+**7. Keyboard first.** Every action has a key; `?` lists them and Ctrl/⌘+K searches commands, files and threads:
+
+<img src="docs/screenshots/palette.png" width="720" alt="The command palette">
+
 
 ## Reviewing
 

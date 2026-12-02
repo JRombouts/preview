@@ -5,6 +5,7 @@
 import { useMemo } from "react";
 import { THREAD_STATES, classifyThread, unansweredOnGithub, type ThreadState } from "../../../server/handoff";
 import { deliveredToTarget, getState, gotoRevision, prStatusOf, refreshNow, savePref, setState, setThreadStatus, targetSession, toast, useStore, type State } from "../store";
+import { tildify } from "../paths";
 import { gotoThread } from "../nav";
 import { copyText } from "../clipboard";
 import { draftStale } from "./Thread";
@@ -243,7 +244,7 @@ export function NextSteps() {
           {n.queuedItems > 0 ? (
             <>
               <div className="small muted">
-                It receives them with your next message to it{n.target.cwd ? ` (in ${n.target.cwd.replace(/^\/home\/[^/]+/, "~")})` : ""}. Send it, for example:
+                It receives them with your next message to it{n.target.cwd ? ` (in ${tildify(n.target.cwd)})` : ""}. Send it, for example:
               </div>
               <div className="prompt">
                 <input readOnly value={HANDOVER_PROMPT} onFocus={(e) => e.currentTarget.select()} />
