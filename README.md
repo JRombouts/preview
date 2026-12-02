@@ -22,29 +22,40 @@ understanding of what changed, and of what changed **since you last looked**.
 * **Knows the session that wrote the code.** The Claude Code session(s) behind the change are found
   automatically, by repository and branch. Every added line shows the request (turn) that produced it. `@claude`
   answers as a fork of that session, with its memory of the work.
-* **Talks back to your session.** `@session` comments and edits made by review agents reach your own Claude Code
-  session through the MCP bridge, and optionally a hook that notes them on your next prompt.
+* **Talks back to your session.** Your comments and edits made by review agents reach your own Claude Code or Codex
+  session through the MCP bridge, and a hook notes them on your next prompt. The session replies in the threads,
+  and drafts replies to GitHub comments for you to post.
 
 See [DESIGN.md](DESIGN.md) for the model and architecture.
 
 ## Quick start
 
-Requires Node ≥ 22.13 and git; optionally the `claude`, `codex` and `gh` CLIs.
+Requires Node ≥ 22.13 and git. Optional: Claude Code and/or Codex (agents in threads, and your own coding session),
+and the GitHub CLI `gh`, signed in, for pull requests.
 
 ```bash
-npm install
-npm run build             # build the web UI once
-npm link                  # optional: puts `review` on your PATH
+git clone <this repository> review && cd review
+npm install               # also builds the web UI
+npm link                  # puts `review` on your PATH
+review setup              # connects Claude Code and Codex: MCP server + prompt hook, for all your sessions
+review serve              # http://localhost:4317 (keep it running)
+```
 
+`review setup` sets up whichever of Claude Code and Codex is installed. It is safe to run again, `--dry-run` shows what
+it would change, and `--uninstall` removes it. Codex runs a new hook only once you trust it: run `/hooks` in Codex
+once. Sessions that were already running need a restart (in Claude Code, `/mcp` and reconnect).
+
+Then, in a repository:
+
+```bash
 review .                  # review the working tree of the current repo vs its default branch
 review . --base main      # explicit base
 review . --head feature   # a branch instead of the working tree
 review --pr https://github.com/owner/repo/pull/123    # a GitHub PR (cloned under the data dir if needed)
 review --pr 123 .         # a PR of the repo in .
-review serve              # just run the server (http://localhost:4317)
 ```
 
-Without `npm link`: `node bin/review.js .`
+Without `npm link`: `node bin/review.js .` Any other MCP client: a stdio server that runs `node bin/review.js mcp`.
 
 Development: `npm run dev` runs the API (port 4317) plus Vite with hot reload (port 5173).
 Tests: `npm test`. Typecheck: `npm run typecheck`.
@@ -154,12 +165,7 @@ Whatever happens, every job ends with a snapshot, so any file change shows up as
 
 ### MCP: let your interactive agent session pick up review comments
 
-```bash
-claude mcp add review -- review mcp       # Claude Code
-codex mcp add review -- review mcp        # Codex
-```
-
-Then, in that session: *"address my review comments"*. The agent calls `get_review_feedback`, edits the code,
+`review setup` registers the MCP server with Claude Code and Codex. Then, in that session: *"address my review comments"*. The agent calls `get_review_feedback`, edits the code,
 replies in threads with what it changed (`reply_to_thread`; resolving is yours, once you've checked it), drafts replies for GitHub for you to post (`draft_github_reply`), leaves notes for you (`add_review_note`), applies edits made
 by review agents (`get_review_changes`, `mark_review_changes_applied`), and calls `snapshot` so its work shows up
 as a new revision to review. The review is found from the session's directory: a review of that checkout, one
@@ -196,24 +202,23 @@ session often spans many branches over days, so a review links the *slice* of tu
 
 ### Getting review feedback back into your own session
 
-* `@session` in a comment addresses your own Claude Code session. Nothing runs here; the comment waits for it.
+* A comment is for your own session (Claude Code or Codex) unless it asks an agent here (`@claude`, `@codex`);
+  `@session` makes it explicit. Nothing runs here; the comment waits for it.
 * Edits that review agents make in a PR review's worktree are not in your checkout. They are offered to your
   session as patches (`get_review_changes`, applied with `git apply --3way`).
 * Your session picks both up through the MCP bridge (`get_review_feedback`, `get_review_changes`,
-  `reply_to_thread`, …). To have it told automatically, install the hook:
-
-```bash
-review hooks install --project ~/projects/my-repo   # just this repo (.claude/settings.local.json), or --user
-```
+  `reply_to_thread`, …), and the prompt hook that `review setup` installs tells it when something is waiting.
+  For one repository only (Claude Code): `review hooks install --project ~/projects/my-repo`.
 
 For a PR review, your session's edits reach the review when they are pushed. The MCP `snapshot` tool fetches the
 PR's new head, the review also syncs whenever a linked session finishes a turn (while the review is open), and
 `g p` syncs by hand. The new revision then shows up with "new since your review" highlighting and an interdiff.
 
-The hook (`bin/review-hook.js`, UserPromptSubmit) adds a short note to the next prompt when something is waiting:
-the `@session` threads and the pending agent edits. Each item is announced once, and marked delivered only after
-the note was printed. The hook never blocks a prompt, and it is silent when the server is not running. Remove it
-with `review hooks uninstall …`.
+The hook (`bin/review-hook.js`, UserPromptSubmit, the same script for Claude Code and Codex) adds a short note to the
+next prompt when something is waiting: the comments for the session and the pending agent edits. Each item is
+announced once, and marked delivered only after the note was printed; what the session already read through MCP
+isn't announced again. The hook never blocks a prompt, and it is silent when the server is not running. Remove it
+with `review setup --uninstall`.
 
 ## Remote access over Tailscale
 
@@ -228,8 +233,7 @@ REVIEW_TAILSCALE=1 REVIEW_ALLOWED_USERS=you@example.com review serve --no-open
 Access fails closed: every connection's tailnet source IP is resolved with `tailscale whois`. A WireGuard-authenticated
 IP can't be spoofed, and the owning login must be in `REVIEW_ALLOWED_USERS`. Other people's devices, tagged devices,
 and anything unknown get a 403. This matters because the agents can edit files and run commands as you. Traffic is
-plain HTTP inside the WireGuard tunnel, so it is encrypted on the wire; clipboard copy (`y`) needs HTTPS and won't
-work there.
+plain HTTP inside the WireGuard tunnel, so it is encrypted on the wire.
 
 Alternative: put `tailscale serve` in front (HTTPS, needs root once). Set `REVIEW_REMOTE_PORT=4318` *without*
 `REVIEW_TAILSCALE` to get a loopback listener that trusts the `Tailscale-User-Login` header tailscaled injects, then
@@ -240,3 +244,7 @@ run `sudo tailscale serve --bg --https=8444 http://127.0.0.1:4318`.
 Everything lives in `~/.local/share/review` (override with `REVIEW_DATA_DIR`): the SQLite database, PR clones and
 worktrees, and benchmark scratch directories. Review snapshots are pinned in your repository under
 `refs/review/*`; delete them with `git for-each-ref --format='%(refname)' refs/review | xargs -n1 git update-ref -d`.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

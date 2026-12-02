@@ -209,11 +209,21 @@ export function createApp(opts: AppOptions = {}) {
   });
 
   // ---- back-channel to the developer's main Claude Code session ----------------------------------------
+  // Two prompt hooks of one session (a repository's own and the one `review setup` installs for all) run at the same
+  // time: the first is offered the items, the second nothing. Unacknowledged items are offered again later.
+  const offered = new Map<string, { cursor: string; at: number }>();
   app.post("/api/inbox", async (c) => {
     const b = await c.req.json();
     if (typeof b.cwd !== "string" || !b.cwd.startsWith("/")) throw new HttpError(400, "cwd (absolute path) required");
     const session = typeof b.session === "string" && /^[0-9a-f-]{36}$/.test(b.session) ? b.session : null;
     const res = await inbox(b.cwd, session);
+    if (!b.ack && res.text) {
+      const key = `${session ?? "-"}|${b.cwd}`;
+      const cursor = JSON.stringify(res.cursor);
+      const prev = offered.get(key);
+      if (prev && prev.cursor === cursor && Date.now() - prev.at < 10_000) return c.json({ ...res, reviews: [], text: "" });
+      offered.set(key, { cursor, at: Date.now() });
+    }
     if (b.ack) ackInbox(b.cwd, session, res.cursor);
     // the back-channel is worth watching: what each session was offered
     const items = res.reviews.map((x) => `#${x.id}:${x.threads.length}t/${x.patches.length}p`).join(" ");

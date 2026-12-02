@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// Claude Code hook (UserPromptSubmit): if the review tool has something for this session — comments addressed to
-// it with @session, or edits made by review agents that are not in this checkout yet — print a short note, which
-// Claude Code adds to the context of the prompt. Fails open: never blocks a prompt, prints nothing on any error.
+// Prompt hook (UserPromptSubmit) for Claude Code and Codex: if the review tool has something for this session —
+// comments addressed to it, or edits made by review agents that are not in this checkout yet — print a short note,
+// which the agent adds to the context of the prompt (both read the same input: session_id and cwd as JSON on stdin,
+// and take plain stdout as context). Fails open: never blocks a prompt, prints nothing on any error.
 //
-// Install with `review hooks install --project <repo>` (or --user); see `review hooks --help`.
+// Installed by `review setup` (all your sessions), or `review hooks install --project <repo>` for one repository.
 
 const PORT = process.env.REVIEW_PORT || "4317";
 const BASE = (process.env.REVIEW_URL || `http://localhost:${PORT}`).replace(/\/$/, "");

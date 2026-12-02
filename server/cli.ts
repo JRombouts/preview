@@ -4,16 +4,15 @@
 //   review --pr <url | owner/repo#N | N> [path]    review a GitHub pull request
 //   review serve                                   just run the server
 //   review mcp                                     MCP bridge for Claude Code / Codex sessions (stdio)
+//   review setup [--uninstall] [--dry-run]         connect Claude Code and Codex: MCP server + prompt hook
 //   review hooks install|uninstall [--project <dir> | --user] [--dry-run]
 //                                                  Claude Code hook that tells a session about review items for it
 //
 // If a server is already running it is reused; otherwise one is started in this process.
 
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { DEFAULT_PORT } from "./main.ts";
 
 const argv = process.argv.slice(2);
@@ -53,10 +52,8 @@ function openBrowser(url: string) {
   }
 }
 
-const HOOK_SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "review-hook.js");
-
-/** Add/remove the UserPromptSubmit hook in a Claude Code settings file, leaving everything else untouched. */
-function hooks(args: string[]) {
+/** Add/remove the UserPromptSubmit hook in one repository's Claude Code settings (`review setup` does it for all). */
+async function hooks(args: string[]) {
   const action = args[0];
   const dry = args.includes("--dry-run");
   const pi = args.indexOf("--project");
@@ -67,49 +64,30 @@ function hooks(args: string[]) {
 Adds a UserPromptSubmit hook to Claude Code: on each prompt, if the review tool has items for that session
 (comments addressed to @session, or edits made by review agents that are not in its checkout yet), a short note is
 added to the prompt's context. It never blocks a prompt and prints nothing when the review server is not running.
+\`review setup\` installs it (and the MCP server) for all your Claude Code and Codex sessions at once.
 
   --project <dir>   <dir>/.claude/settings.local.json (just you, just this repository)
   --user            ~/.claude/settings.json (all your sessions)`);
     return;
   }
+  const { editHookFile, hookCommand } = await import("./setup.ts");
   const file = user ? path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"), "settings.json") : path.join(path.resolve(args[pi + 1] ?? "."), ".claude", "settings.local.json");
-  let settings: any = {};
-  if (existsSync(file)) {
-    try {
-      settings = JSON.parse(readFileSync(file, "utf8"));
-    } catch (e) {
-      console.error(`review: ${file} is not valid JSON (${(e as Error).message}); not touching it.`);
-      process.exit(1);
-    }
+  const r = editHookFile(file, action === "install" ? hookCommand(port, DEFAULT_PORT) : null, dry);
+  if (r === null) {
+    console.error(`review: ${file} is not valid JSON; not touching it.`);
+    process.exit(1);
   }
-  settings.hooks ??= {};
-  const list: any[] = (settings.hooks.UserPromptSubmit ??= []);
-  const ours = (h: any) => Array.isArray(h?.hooks) && h.hooks.some((x: any) => typeof x?.command === "string" && x.command.includes("review-hook.js"));
-  const had = list.some(ours);
-  if (action === "install") {
-    if (!had) list.push({ hooks: [{ type: "command", command: `node ${JSON.stringify(HOOK_SCRIPT)}`, timeout: 5 }] });
-  } else {
-    settings.hooks.UserPromptSubmit = list.filter((h) => !ours(h));
-    if (!settings.hooks.UserPromptSubmit.length) delete settings.hooks.UserPromptSubmit;
-    if (!Object.keys(settings.hooks).length) delete settings.hooks;
-  }
-  const out = JSON.stringify(settings, null, 2) + "\n";
-  if (dry) {
-    console.log(`# ${file}\n${out}`);
-    return;
-  }
-  if ((action === "install" && had) || (action === "uninstall" && !had)) {
-    console.log(`review: nothing to do (${file})`);
-    return;
-  }
-  mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, out);
-  console.log(`review: ${action === "install" ? "installed" : "removed"} the UserPromptSubmit hook in ${file}`);
+  console.log(`review: ${r === "unchanged" ? "nothing to do" : `${dry ? "would have " : ""}${r} the UserPromptSubmit hook`} (${file})`);
 }
 
 async function main() {
   if (argv[0] === "hooks") {
-    hooks(argv.slice(1));
+    await hooks(argv.slice(1));
+    return;
+  }
+  if (argv[0] === "setup") {
+    const { setup } = await import("./setup.ts");
+    await setup({ uninstall: bool("--uninstall"), dry: bool("--dry-run"), port, defaultPort: DEFAULT_PORT });
     return;
   }
   if (argv[0] === "mcp") {
@@ -123,8 +101,9 @@ async function main() {
   review [path] [--base <ref>] [--head <ref>]   review a local repository (default: working tree vs default branch)
   review --pr <url | owner/repo#N | N> [path]    review a GitHub pull request (clones if no path is given)
   review serve                                   run the server only
+  review setup [--uninstall] [--dry-run]         connect Claude Code and Codex (MCP server + prompt hook)
   review mcp                                     MCP bridge (stdio) for Claude Code / Codex sessions
-  review hooks install (--project <dir> | --user) Claude Code hook: tell a session about review items for it
+  review hooks install (--project <dir> | --user) the prompt hook for one repository only (Claude Code)
 Options: --port <n> (default ${DEFAULT_PORT}), --no-open`);
     return;
   }

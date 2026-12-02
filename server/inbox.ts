@@ -142,9 +142,14 @@ export async function inbox(cwd: string, session: string | null): Promise<{ revi
   const out: InboxReview[] = [];
   const cursorOut: InboxCursor = {};
   const dir = real(cwd);
-  const key = session ?? `cwd:${dir}`;
+  // what was read in this checkout without a session id (MCP clients that don't pass one, e.g. Codex) counts too
+  const keys = session ? [session, `cwd:${dir}`] : [`cwd:${dir}`];
   for (const r of reviews) {
-    const cur = q1<{ last_comment_id: number; last_job_id: number }>("select last_comment_id, last_job_id from session_inbox where review_id = ? and session_key = ?", r.id, key);
+    const cur = q1<{ last_comment_id: number; last_job_id: number }>(
+      `select max(last_comment_id) as last_comment_id, max(last_job_id) as last_job_id from session_inbox where review_id = ? and session_key in (${keys.map(() => "?").join(", ")}) having count(*) > 0`,
+      r.id,
+      ...keys,
+    );
     const rows = q<{ id: number; thread_id: number; author: string; body: string; url: string | null; path: string | null; line_start: number | null; line_end: number | null }>(
       `select c.id, c.thread_id, c.author, c.body, c.url, t.path, t.line_start, t.line_end from comments c join threads t on t.id = c.thread_id
         where t.review_id = ? and t.status = 'open' and c.id > ? order by c.id`,

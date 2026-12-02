@@ -233,6 +233,13 @@ test("inbox: @session comments reach the main session once; agent edits become p
   I.ackInbox(repo, session.sid, first.cursor);
   const again = await I.inbox(repo, session.sid);
   assert.equal(again.reviews.length, 0, "already delivered");
+  // an MCP client that doesn't pass its session id (Codex) acknowledges by checkout: the session's hook honours it
+  R.addComment(t2.id, "me", "And to area().");
+  const codexSession = "01a22c53-32c3-7130-abf6-5dd6d8b136c4";
+  const viaMcp = await I.inbox(repo, null);
+  assert.equal(viaMcp.reviews[0]?.threads.length, 4, "nothing was acknowledged for the checkout yet");
+  I.ackInbox(repo, null, viaMcp.cursor);
+  assert.equal((await I.inbox(repo, codexSession)).reviews.length, 0, "read through MCP in this checkout: not announced again");
 
   // a review agent edits the review's checkout: offered as a patch to sessions working elsewhere
   const before = R.revision(reviewId).seq;
