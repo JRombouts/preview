@@ -1,18 +1,20 @@
 // MCP bridge (stdio): lets an *interactive* Claude Code / Codex / any MCP client session — running on the
 // user's own subscription — pull review feedback, answer threads, and hand its edits back for review.
 //
-//   claude mcp add review -- review mcp
-//   codex mcp add review -- review mcp
+//   claude mcp add preview -- preview mcp
+//   codex mcp add preview -- preview mcp      (`preview setup` does both)
 //
-// The bridge talks to the running review server over HTTP (PREVIEW_URL, default http://localhost:4317).
+// The bridge talks to the running preview server over HTTP (PREVIEW_URL, default http://localhost:4317).
 
 import { authorLabel, forSession, sessionAnsweredLast, unansweredOnGithub } from "./handoff.ts";
 import { createInterface } from "node:readline";
 import { realpathSync } from "node:fs";
+import path from "node:path";
 import { env } from "./env.ts";
 
 const BASE = (env("URL") || `http://localhost:${env("PORT") || 4317}`).replace(/\/$/, "");
 const AGENT = env("AGENT_NAME") || (process.env.CLAUDECODE ? "session" : "agent");
+const SESSION_ID = process.env.CLAUDE_CODE_SESSION_ID ?? process.env.CLAUDE_SESSION_ID ?? null;
 
 async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(BASE + path, {
@@ -37,10 +39,12 @@ function cwdReal(): string {
  * Default review for this session: a review of this checkout, one that linked this Claude Code session, or one of
  * the same repository on the branch checked out here (e.g. a PR review whose worktree is elsewhere).
  */
-async function resolveReview(id?: number): Promise<number> {
+async function resolveReview(id?: number, opts: { strict?: boolean } = {}): Promise<number> {
   if (id) return id;
   const cwd = cwdReal();
-  const hits = await api<{ id: number }[]>("POST", "/api/resolve", { cwd, session: process.env.CLAUDE_CODE_SESSION_ID ?? process.env.CLAUDE_SESSION_ID ?? null });
+  const hits = await api<{ id: number; title: string }[]>("POST", "/api/resolve", { cwd, session: SESSION_ID });
+  // what goes to GitHub must not come from a guess between reviews
+  if (opts.strict && hits.length > 1) throw new Error(`Several reviews match: ${hits.map((h) => `#${h.id} «${h.title}»`).join(", ")}. Pass review_id.`);
   if (hits.length) return hits[0].id;
   const reviews = await api<any[]>("GET", "/api/reviews");
   if (reviews.length === 1) return reviews[0].id;
@@ -48,6 +52,46 @@ async function resolveReview(id?: number): Promise<number> {
 }
 
 const TOOLS = [
+  {
+    name: "start_review",
+    description:
+      "Ask the user to review your work in preview (the review tool): when they ask for a review or a preview, or when you have finished what you agreed to build. Commit first, and don't push. One review per branch: the first call starts it; later calls add your new commits to the same review as a new revision and return the same link. Give the user the link, then stop and wait: their comments reach you with their next message (or call get_review_feedback). Nothing goes to GitHub: when the user is happy, they ask you to push and open the pull request, and the review carries on with it.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Absolute path of the checkout you edited (your worktree, if you work in one)" },
+        title: { type: "string", description: "The pull request's title (one line), as for set_pr_description" },
+        description: {
+          type: "string",
+          description:
+            "The pull request's description (Markdown), as for set_pr_description: the overview of the change set your colleagues will read. Notes for the reviewer alone go in add_review_note (without a path), not here.",
+        },
+        base: { type: "string", description: "What to compare against when the review starts. Default: the repository's default branch. For a branch stacked on another branch: that branch." },
+        summary: { type: "string", description: "On later calls: what changed since the last revision" },
+      },
+      required: ["path"],
+    },
+  },
+  {
+    name: "set_pr_description",
+    description:
+      "Write the title and description of this branch's pull request, before it exists. Colleagues read it first, so make it an overview of the change set: what changes and why, how the change is structured, what is left for later. The reviewer reads exactly this in preview, next to the diff, and may edit it there. Calling again replaces what you pass (title, description, or both). Keep it here, not in a file of your own. When the reviewer asks you to open the pull request, post it unchanged (get_pr_description). Notes for the reviewer alone go in add_review_note.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        review_id: { type: "number" },
+        title: { type: "string", description: "One line, at most 256 characters" },
+        body: { type: "string", description: "GitHub-flavoured Markdown; GitHub shows each newline as a line break" },
+        replace_reviewer_edit: { type: "boolean", description: "Set only when the reviewer edited it and your text starts from their version (see get_pr_description)" },
+      },
+    },
+  },
+  {
+    name: "get_pr_description",
+    description:
+      "The pull request's title and description as they are now in preview (the reviewer may have edited them), verbatim, and how to open the pull request with them. Use it when the reviewer asks you to open the pull request, and before changing a description they edited.",
+    inputSchema: { type: "object", properties: { review_id: { type: "number" } } },
+  },
   {
     name: "list_reviews",
     description: "List code reviews in the local review tool (id, title, source, size).",
@@ -131,8 +175,86 @@ const TOOLS = [
   },
 ];
 
+/** A review's pull request title and description, verbatim, and who wrote them. */
+function describePr(review: {
+  id: number;
+  title: string;
+  description: string | null;
+  description_by: string | null;
+  description_at: number | null;
+  title_by?: string | null;
+  head_branch?: string | null;
+  source: string;
+}): string {
+  const by = review.description_by;
+  const header = `Review #${review.id}${review.head_branch ? ` (branch ${review.head_branch})` : ""}`;
+  // a title nobody wrote is the review's generated name, not a pull request title (rows written before title_by: kept)
+  const titled = !!review.title_by || review.source === "github" || (!by && !!review.description);
+  const who = by === "me" ? "edited by the reviewer" : by === "github" || review.source === "github" ? "from GitHub" : by ? `written by ${by === AGENT ? "you" : `@${by}`}` : review.description ? "written earlier" : null;
+  const when = review.description_at ? `, ${new Date(review.description_at).toISOString().slice(0, 16).replace("T", " ")} UTC` : "";
+  const title = review.source === "github" || by === "github" ? review.title.replace(/^#\d+ /, "") : review.title;
+  return [
+    header,
+    titled ? `Title: ${title}` : "Title: none written yet (write one with set_pr_description)",
+    review.description ? `Description${who ? ` (${who}${when})` : ""}, verbatim between the lines:\n-----\n${review.description}\n-----` : "No description yet.",
+  ].join("\n");
+}
+
 async function call(name: string, a: Record<string, any>): Promise<string> {
   switch (name) {
+    case "start_review": {
+      const r = await api<any>("POST", "/api/reviews/start", {
+        path: path.resolve(cwdReal(), String(a.path ?? ".")),
+        title: a.title,
+        description: a.description,
+        base: a.base,
+        cause: `@${AGENT}${a.summary ? ": " + String(a.summary).slice(0, 120) : ""}`,
+        session: SESSION_ID,
+      });
+      const size = `${r.files} file${r.files === 1 ? "" : "s"}, +${r.added}/-${r.deleted} against ${r.base}`;
+      const lines = [
+        r.created
+          ? `Started review #${r.id} «${r.title}»${r.branch ? ` of ${r.branch}` : ""}: ${size}.`
+          : `Review #${r.id} «${r.title}»: ${r.revision_created ? `recorded revision r${r.seq}` : `no changes since r${r.seq}`} (${size}).`,
+        `Link for the user: ${r.url}`,
+      ];
+      if (!r.files) lines.push("There is nothing to review yet: no changes against the base. Did you pass the checkout you edited as `path`?");
+      if (r.pr_url) lines.push(`It follows the pull request ${r.pr_url}.`);
+      if (r.pr?.ahead) lines.push(`${r.pr.ahead} commit${r.pr.ahead > 1 ? "s are" : " is"} not on GitHub yet: don't push until the user asks.`);
+      if (r.description_ignored) lines.push(`Your title and description were not used: ${r.description_ignored}`);
+      else if (!r.has_description && !r.pr_url) lines.push("There is no pull request description yet: write one with set_pr_description (an overview of the change set).");
+      lines.push(`Use review_id ${r.id} with the other tools. Now give the user the link and wait for their review.`);
+      return lines.join("\n");
+    }
+    case "set_pr_description": {
+      if (a.title === undefined && a.body === undefined) return "Pass a title, a body, or both.";
+      const id = await resolveReview(a.review_id, { strict: true });
+      try {
+        const { review } = await api<any>("PUT", `/api/reviews/${id}/description`, { title: a.title, body: a.body, author: AGENT, force: a.replace_reviewer_edit === true });
+        return `Saved. The reviewer sees it in preview:\n\n${describePr(review)}`;
+      } catch (e) {
+        if (!/: 409 /.test((e as Error).message)) throw e;
+        const { review } = await api<any>("GET", `/api/reviews/${id}`);
+        let why = (e as Error).message;
+        try {
+          why = JSON.parse(why.replace(/^[^{]*/, "")).error ?? why;
+        } catch {
+          /* not JSON */
+        }
+        return `Not saved: ${why}\n\n${describePr(review)}`;
+      }
+    }
+    case "get_pr_description": {
+      const id = await resolveReview(a.review_id, { strict: true });
+      const { review } = await api<any>("GET", `/api/reviews/${id}`);
+      const titled = !!review.title_by || (!review.description_by && !!review.description);
+      const open = review.pr_url
+        ? `The pull request is open (${review.pr_url}); this is its title and description on GitHub as of the last sync, and they are edited there.`
+        : !titled || !review.description?.trim()
+          ? "Nothing to open a pull request with yet: write the title and description first (set_pr_description), so the reviewer can read them."
+          : "To open the pull request with exactly this: push, then write the description to a file unchanged and run `gh pr create --draft --title '<the title>' --body-file <that file>` (with `--base <branch>` for a branch stacked on another). If it needs changing, change it here first (set_pr_description), so the reviewer sees it.";
+      return `${describePr(review)}\n\n${open}`;
+    }
     case "list_reviews": {
       const rs = await api<any[]>("GET", "/api/reviews");
       return rs.map((r) => `#${r.id} ${r.title} [${r.source}] ${r.last_files} files +${r.last_added}/-${r.last_deleted} · ${r.workdir}`).join("\n") || "No reviews.";

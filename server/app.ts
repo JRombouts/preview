@@ -26,10 +26,13 @@ import {
   revisions,
   setThreadStatus,
   replyInThread,
+  setPrDescription,
   snapshot,
+  startReview,
   syncGithub,
   threadsFor,
 } from "./reviews.ts";
+import { reviewUrl } from "./links.ts";
 import { exec } from "./db.ts";
 import { provenanceFor, reviewPrefs, sessionsDTO, setReviewPrefs, setSessionState, turnDetail } from "./authoring.ts";
 import { invalidateReviewSessions } from "./provenance.ts";
@@ -96,6 +99,43 @@ export function createApp(opts: AppOptions = {}) {
   // ---- reviews ---------------------------------------------------------------------------------------
   app.get("/api/reviews", (c) => c.json(listReviews()));
   app.post("/api/reviews", async (c) => c.json(await createReview(await c.req.json())));
+  // a session asks for a review of its checkout (MCP start_review): the branch's review, or a new one
+  app.post("/api/reviews/start", async (c) => {
+    const b = await c.req.json();
+    const str = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.slice(0, max) : undefined);
+    const session = typeof b.session === "string" && /^[0-9a-f-]{36}$/.test(b.session) ? b.session : null;
+    const author = typeof b.author === "string" && /^[a-z][\w-]{0,39}$/i.test(b.author) && b.author !== "me" ? b.author : "session";
+    const text = (v: unknown) => (typeof v === "string" && v.trim() ? v : undefined); // checked (not cut) by setPrDescription
+    const r = await startReview({ path: str(b.path, 4096), base: str(b.base, 200), title: text(b.title), description: text(b.description), author, cause: str(b.cause, 200), session });
+    const v = r.revision;
+    return c.json({
+      id: r.review.id,
+      title: r.review.title,
+      url: reviewUrl(r.review.id),
+      source: r.review.source,
+      branch: r.branch,
+      base: /^[0-9a-f]{40}$/.test(r.review.base_ref) ? r.review.base_ref.slice(0, 8) : r.review.base_ref,
+      pr_url: r.review.pr_url,
+      created: r.created,
+      seq: v.seq,
+      revision_created: r.revisionCreated,
+      files: v.files,
+      added: v.added,
+      deleted: v.deleted,
+      pr: r.pr,
+      description_ignored: r.descriptionIgnored,
+      has_description: !!r.review.description?.trim(),
+    });
+  });
+  // the pull request's title and description before there is one: the session writes them, the reviewer edits them
+  app.put("/api/reviews/:id/description", async (c) => {
+    const r = getReview(Number(c.req.param("id")));
+    const b = await c.req.json();
+    if (b.author !== undefined && !(typeof b.author === "string" && /^[a-z][\w-]{0,39}$/i.test(b.author))) throw new HttpError(400, "author: a name like session (letters, digits, - and _)");
+    const author: string = b.author ?? "me";
+    const opt = (v: unknown) => (typeof v === "string" ? v : undefined);
+    return c.json({ review: setPrDescription(r, { title: opt(b.title), body: opt(b.body), author, force: b.force === true }) });
+  });
   app.get("/api/reviews/:id", (c) => {
     const r = getReview(Number(c.req.param("id")));
     return c.json({ review: r, revisions: revisions(r.id) });

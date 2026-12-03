@@ -614,6 +614,21 @@ export async function discardDraft(threadId: number) {
   await loadThreads();
 }
 
+/** Save your edit of the pull request's title and description (before the PR exists). */
+export async function setPrDescription(b: { title?: string; body?: string }): Promise<boolean> {
+  const id = state.reviewId;
+  if (id == null) return false;
+  if (b.title === undefined && b.body === undefined) return true;
+  try {
+    const { review } = await api.setPrDescription(id, b);
+    if (state.reviewId === id) setState({ review });
+    return true;
+  } catch (e) {
+    toast((e as Error).message, "error");
+    return false;
+  }
+}
+
 /** Where the review's pull request stands on GitHub (from the last sync), or null. */
 export function prStatusOf(review: Review | null): PrStatus | null {
   try {

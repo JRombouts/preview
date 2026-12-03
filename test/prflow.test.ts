@@ -134,6 +134,17 @@ else { process.stderr.write("not available in tests: gh " + a.join(" ")); proces
   assert.deepEqual(await I.reviewsFor(dev, null), []);
   DB.exec("update reviews set pr_status = ? where id = ?", JSON.stringify({ ...merged, state: "OPEN" }), review.id);
 
+  // the session asks for a review of its branch (start_review): this PR review, not a second one; the PR's description stays
+  const sid = "0b6f1f9e-4c1a-4d55-9a0e-2f8a3c7d9e10";
+  const started = await R.startReview({ path: dev, description: "my plan", session: sid });
+  assert.equal(started.review.id, review.id);
+  assert.equal(started.created, false);
+  assert.equal(started.revisionCreated, false, "nothing new since B'");
+  assert.match(started.descriptionIgnored ?? "", /edited there/);
+  assert.notEqual(R.getReview(review.id).description, "my plan");
+  assert.throws(() => R.setPrDescription(R.getReview(review.id), { body: "x", author: "me" }), /edited there/);
+  assert.deepEqual((await I.reviewsFor(tmp, sid)).map((r) => r.id), [review.id], "linked to the session that asked");
+
   // without a known local branch, the review follows GitHub as before
   DB.exec("update reviews set dev_repo = null where id = ?", review.id);
   s = await R.syncGithub(R.getReview(review.id));
@@ -182,6 +193,8 @@ else { process.stderr.write("not available in tests: gh " + a.join(" ")); proces
   // stage 1: a local review of the working tree, nothing pushed, a change not committed yet
   let review = await R.createReview({ repoPath: dev, base: "main" });
   assert.equal(review.gh_slug, "me/r2");
+  // the session writes the pull request's title and description
+  review = R.setPrDescription(review, { title: "Feature two", body: "Sets v5.\nNothing else.", author: "session" });
   writeFileSync(path.join(dev, "src/a.ts"), lines(20).replace("const v5 = 5;", "const v5 = 51;"));
   let s = await R.syncGithub(review);
   review = R.getReview(review.id);
@@ -203,6 +216,15 @@ else { process.stderr.write("not available in tests: gh " + a.join(" ")); proces
   assert.deepEqual([s.pr!.state, s.pr!.draft, s.pr!.ahead, s.pr!.behind, s.pr!.dirty], ["OPEN", true, 0, 0, false]);
   // opening the PR in the tool finds this review instead of making a second one
   assert.equal((await R.createReview({ pr: "o/r2#8" })).id, review.id);
+  // and so does the session asking for a review of its branch; the description is GitHub's now
+  const started = await R.startReview({ path: dev, description: "plan, revised" });
+  assert.deepEqual([started.review.id, started.created, started.revisionCreated], [review.id, false, false]);
+  assert.match(started.descriptionIgnored ?? "", /pull request is open/);
+  // the PR was opened with another title and no description: shown as GitHub has it, with the draft kept to compare
+  review = R.getReview(review.id);
+  assert.deepEqual([review.title, review.description, review.description_by], ["#8 F2", null, "github"]);
+  assert.deepEqual(JSON.parse(review.description_draft!), { title: "Feature two", body: "Sets v5.\nNothing else." });
+  assert.throws(() => R.setPrDescription(review, { body: "x", author: "me" }), /pull request is open/);
 
   // a colleague pushes to the PR: the background check reports it (behind, not fetched into the developer's repo)
   // and records no revision

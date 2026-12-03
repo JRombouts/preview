@@ -46,6 +46,13 @@ export interface ReviewRow {
   dev_repo: string | null;
   /** JSON PrStatus, from the last sync with GitHub */
   pr_status: string | null;
+  /** who wrote the description: "me", the session's name, or "github" (mirrored from the open PR) */
+  description_by: string | null;
+  description_at: number | null;
+  /** JSON {title, body}: the draft, when the PR was opened with a different title or description */
+  description_draft: string | null;
+  /** who wrote the title as the PR's title (null: generated, or a review made before this was recorded) */
+  title_by: string | null;
 }
 
 /** Where the pull request stands against the review's latest revision. */
@@ -186,14 +193,16 @@ export async function createReview(input: CreateReviewInput): Promise<ReviewRow>
   const baseLabel = /^[0-9a-f]{40}$/.test(base) ? base.slice(0, 8) : base;
   const t = now();
   const { lastInsertRowid: id } = exec(
-    `insert into reviews (title, repo_path, workdir, source, base_ref, head_ref, gh_slug, created_at, updated_at)
-     values (?, ?, ?, 'local', ?, ?, ?, ?, ?)`,
+    `insert into reviews (title, repo_path, workdir, source, base_ref, head_ref, gh_slug, head_branch, created_at, updated_at)
+     values (?, ?, ?, 'local', ?, ?, ?, ?, ?, ?)`,
     input.title || `${path.basename(top)}: ${label} vs ${baseLabel}`,
     top,
     top,
     base,
     head,
     await repoSlug(git),
+    // the branch a working-tree review was started on (the checkout may move to another branch later)
+    head === "WORKTREE" && branch && branch !== "HEAD" ? branch : null,
     t,
     t,
   );
@@ -374,6 +383,7 @@ async function syncLocalReview(review: ReviewRow, cause?: string) {
   exec("update reviews set pr_status = ? where id = ?", JSON.stringify(status), review.id);
   publish({ type: "review", reviewId: review.id });
   if (!info) return { ...res, pr: status, comments: undefined };
+  mirrorPrDescription(review, info);
   const { syncGithubComments } = await import("./ghcomments.ts");
   return { ...res, pr: status, comments: await syncGithubComments(review) };
 }
@@ -436,6 +446,181 @@ export async function syncGithub(review: ReviewRow, cause?: string) {
   // the PR's comments too (after the snapshot, so new commits' line numbers resolve); failures are reported, not thrown
   const { syncGithubComments } = await import("./ghcomments.ts");
   return { ...res, pr: status, comments: await syncGithubComments(review) };
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// A session asks for a review of its work
+
+export interface StartReviewInput {
+  /** the checkout the session edited (absolute) */
+  path?: string;
+  base?: string;
+  /** the pull request's title and description (see setPrDescription) */
+  title?: string;
+  description?: string;
+  /** who writes them: the session's name */
+  author?: string;
+  /** label of the revision this records, e.g. "@session: what changed" */
+  cause?: string;
+  /** the calling Claude Code session: linked to the review, so the reviewer's comments reach it */
+  session?: string | null;
+}
+
+export interface StartReviewResult {
+  review: ReviewRow;
+  /** a new review (else a new revision of the branch's review, if anything changed) */
+  created: boolean;
+  revision: RevisionRow;
+  revisionCreated: boolean;
+  pr: PrStatus | null;
+  branch: string | null;
+  /** why the title/description passed were not used (the PR is open, or the reviewer edited them), else null */
+  descriptionIgnored: string | null;
+}
+
+const starting = new Map<string, Promise<StartReviewResult>>();
+
+/**
+ * One review per branch, from the first edit to the merge: the branch's review if there is one (recording a new
+ * revision), else a new review of the checkout's working tree against `base` (default: the default branch).
+ */
+export async function startReview(input: StartReviewInput): Promise<StartReviewResult> {
+  if (!input.path || !path.isAbsolute(input.path)) throw new HttpError(400, "path (absolute) required");
+  const title = input.title?.trim();
+  if (title && (title.length > MAX_PR_TITLE || /[\r\n]/.test(title))) throw new HttpError(400, `The title must be one line of 1–${MAX_PR_TITLE} characters.`);
+  if ((input.description?.length ?? 0) > MAX_PR_BODY) throw new HttpError(400, `The description is ${input.description!.length} characters; GitHub takes at most ${MAX_PR_BODY}.`);
+  const top = await toplevel(input.path);
+  // one at a time per checkout: two calls must not start two reviews
+  const run = (starting.get(top) ?? Promise.resolve(null)).catch(() => null).then(() => startReviewNow(top, input));
+  starting.set(top, run);
+  try {
+    return await run;
+  } finally {
+    if (starting.get(top) === run) starting.delete(top);
+  }
+}
+
+async function startReviewNow(top: string, input: StartReviewInput): Promise<StartReviewResult> {
+  const b = (await gitFor(top).tryRun(["rev-parse", "--abbrev-ref", "HEAD"]))?.trim();
+  const branch = b && b !== "HEAD" ? b : null;
+  const found = branch ? await branchReview(top, branch) : null;
+  const link = async (r: ReviewRow) => {
+    if (!input.session) return;
+    const { setSessionState } = await import("./authoring.ts");
+    setSessionState(r, input.session, "pinned");
+    publish({ type: "sessions", reviewId: r.id });
+  };
+  const describe = (r: ReviewRow): string | null => {
+    if (!input.title?.trim() && !input.description?.trim()) return null;
+    try {
+      setPrDescription(r, { title: input.title, body: input.description, author: input.author || "session" });
+      return null;
+    } catch (e) {
+      if (e instanceof HttpError && e.status === 409) return e.message;
+      throw e;
+    }
+  };
+  if (!found) {
+    const review = await createReview({ repoPath: top, base: input.base, title: input.title?.trim() });
+    const descriptionIgnored = describe(review);
+    await link(review);
+    return { review: getReview(review.id), created: true, revision: revision(review.id), revisionCreated: true, pr: null, branch, descriptionIgnored };
+  }
+  const descriptionIgnored = describe(found);
+  // linked first: a PR review finds the developer's local branch through its linked sessions
+  await link(found);
+  const review = getReview(found.id);
+  const cause = input.cause ?? "refresh";
+  let res: { revision: RevisionRow; created: boolean; pr?: PrStatus | null };
+  if (!review.gh_slug) res = await snapshot(review, cause);
+  else if (review.source === "github") res = await syncGithub(review, cause);
+  else res = await syncGithub(review, cause).catch(() => snapshot(review, cause)); // GitHub unreachable: the checkout still counts
+  publish({ type: "review", reviewId: review.id });
+  return { review: getReview(review.id), created: false, revision: res.revision, revisionCreated: res.created, pr: res.pr ?? null, branch, descriptionIgnored };
+}
+
+/**
+ * The open review of `branch` for the checkout at `top`: a working-tree review of this checkout started on that branch,
+ * else a review of the same repository's branch (a PR review, whose worktree is the tool's own).
+ */
+async function branchReview(top: string, branch: string): Promise<ReviewRow | null> {
+  const { reviewBranch } = await import("./provenance.ts");
+  const { repoIdentity, sameRepo } = await import("./sessions.ts");
+  const repo = await repoIdentity(top).catch(() => null);
+  let other: ReviewRow | null = null;
+  for (const r0 of listReviews()) {
+    const r = getReview(r0.id);
+    const state = prStatus(r)?.state;
+    if (state === "MERGED" || state === "CLOSED") continue;
+    if (r.source === "local" && r.head_ref === "WORKTREE") {
+      if (real(r.workdir) !== top) continue;
+      if ((r.head_branch ?? (await reviewBranch(r).catch(() => null))) === branch) return r;
+      continue;
+    }
+    if (other || (await reviewBranch(r).catch(() => null)) !== branch) continue;
+    const rr = await repoIdentity(r.repo_path).catch(() => null);
+    if (repo && rr && sameRepo(rr, repo)) other = r;
+  }
+  return other;
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// The pull request's title and description, before there is a pull request
+
+export const MAX_PR_TITLE = 256;
+export const MAX_PR_BODY = 65536; // GitHub's limit
+
+/**
+ * Set the title and/or description the pull request will be opened with: written by the session, read and edited by
+ * the reviewer, and posted as they are when the session opens the PR. Only while there is no PR (then GitHub's are
+ * shown). A session never replaces the reviewer's edit unless it says it built on it (`force`).
+ */
+export function setPrDescription(review: ReviewRow, input: { title?: string; body?: string; author: string; force?: boolean }): ReviewRow {
+  if (review.source !== "local") throw new HttpError(409, "This is a review of a pull request on GitHub: its description is edited there.");
+  if (hasPr(review)) throw new HttpError(409, `The pull request is open (${review.pr_url}): its description is edited on GitHub.`);
+  const title = input.title?.trim();
+  if (title !== undefined && (!title || title.length > MAX_PR_TITLE || /[\r\n]/.test(title))) throw new HttpError(400, `The title must be one line of 1–${MAX_PR_TITLE} characters.`);
+  const body = input.body === undefined ? undefined : input.body.replace(/\r\n/g, "\n").replace(/\s+$/, "");
+  if (body !== undefined && body.length > MAX_PR_BODY) throw new HttpError(400, `The description is ${body.length} characters; GitHub takes at most ${MAX_PR_BODY}.`);
+  // nothing changes: not an edit (saving unchanged text in preview must not lock the session out)
+  const sameTitle = title === undefined || (title === review.title && !!review.title_by);
+  const sameBody = body === undefined || body === (review.description ?? "");
+  if (sameTitle && sameBody) return review;
+  if (input.author !== "me" && review.description_by === "me" && !input.force)
+    throw new HttpError(409, "The reviewer edited the pull request's title or description: start from their version (get_pr_description), and say you did (replace_reviewer_edit).");
+  const t = now();
+  exec(
+    "update reviews set title = coalesce(?, title), title_by = case when ? then ? else title_by end, description = case when ? then ? else description end, description_by = ?, description_at = ?, updated_at = ? where id = ?",
+    title ?? null,
+    title === undefined ? 0 : 1,
+    input.author,
+    body === undefined ? 0 : 1,
+    body || null,
+    input.author,
+    t,
+    t,
+    review.id,
+  );
+  publish({ type: "review", reviewId: review.id });
+  return getReview(review.id);
+}
+
+/**
+ * Once the branch's PR is open, its title and description on GitHub are what the review shows. The first time, the
+ * draft is compared with what was posted, and kept if they differ, so the reviewer sees that it changed.
+ */
+export function mirrorPrDescription(review: ReviewRow, info: PrInfo) {
+  const norm = (s: string | null | undefined) => (s ?? "").replace(/\r\n/g, "\n").trim();
+  const title = `#${info.number} ${info.title}`;
+  if (review.description_by === "github" && review.title === title && norm(review.description) === norm(info.body)) return;
+  let draft = review.description_draft;
+  if (review.description_by !== "github") {
+    const hadDraft = review.description_by !== null || review.title_by !== null || !!norm(review.description);
+    const differs = norm(review.description) !== norm(info.body) || (review.title_by !== null && norm(review.title) !== norm(info.title));
+    draft = hadDraft && differs ? JSON.stringify({ title: review.title, body: review.description ?? "" }) : null;
+  }
+  exec("update reviews set title = ?, title_by = 'github', description = ?, description_by = 'github', description_at = ?, description_draft = ? where id = ?", title, info.body || null, now(), draft, review.id);
+  publish({ type: "review", reviewId: review.id });
 }
 
 // ---------------------------------------------------------------------------------------------------------

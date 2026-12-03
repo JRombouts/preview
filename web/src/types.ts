@@ -23,6 +23,13 @@ export interface Review {
   dev_repo?: string | null;
   /** JSON PrStatus (server/reviews.ts), from the last sync with GitHub */
   pr_status?: string | null;
+  /** who wrote the description: "me", the session's name, or "github" (mirrored from the open PR) */
+  description_by?: string | null;
+  description_at?: number | null;
+  /** JSON {title, body}: the draft, when the PR was opened with a different title or description */
+  description_draft?: string | null;
+  /** who wrote the title as the pull request's title (null: the review's generated name) */
+  title_by?: string | null;
   revs?: number;
   last_added?: number;
   last_deleted?: number;

@@ -1180,6 +1180,45 @@ pre.mermaid-error {
   gap: 2px 8px;
   margin-top: 6px;
 }
+.pr-desc h4 .tag {
+  margin-left: 6px;
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 500;
+}
+.pr-desc-title-view {
+  font-weight: 600;
+  margin: 2px 0 6px;
+  overflow-wrap: anywhere;
+}
+.pr-desc-by {
+  margin-top: 4px;
+}
+.pr-desc-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pr-desc-edit .pr-desc-title {
+  font-weight: 600;
+}
+.pr-desc-edit .pr-desc-body {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 12px;
+  resize: vertical;
+  min-height: 160px;
+}
+.pr-desc-edit .row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.pr-draft-diff {
+  margin-top: 6px;
+}
+.pr-draft-diff summary {
+  cursor: pointer;
+}
 .desc {
   max-height: 260px;
   overflow: auto;

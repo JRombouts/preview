@@ -13,6 +13,7 @@ import { getDb } from "./db.ts";
 import { gitFor } from "./git.ts";
 import { tailscaleSelf } from "./tailscale.ts";
 import { env } from "./env.ts";
+import { setLocalUrl, setTailnetUrl } from "./links.ts";
 
 export const DEFAULT_PORT = Number(env("PORT") || 4317);
 
@@ -21,6 +22,7 @@ export function startServer(port = DEFAULT_PORT, host = "127.0.0.1") {
   const app = createApp();
   const server = serve({ fetch: app.fetch, port, hostname: host });
   console.log(`[preview] listening on http://localhost:${port}`);
+  setLocalUrl(`http://localhost:${port}`);
   startRemoteListener();
   // Warm the session index (the first scan of ~/.claude/projects can take seconds) so hooks and the UI are fast.
   setTimeout(async () => {
@@ -146,6 +148,7 @@ function startRemoteListener() {
       const hosts = [self.ipv4, self.dnsName, self.hostName, ...extraHosts].filter(Boolean);
       const app = createApp({ allowedHosts: hosts, remote: { allowedUsers: users, identity: "whois" } });
       serve({ fetch: app.fetch, port, hostname: self.ipv4 });
+      setTailnetUrl(`http://${self.dnsName || self.ipv4}:${port}`);
       console.log(`[preview] tailnet listener on http://${self.dnsName || self.ipv4}:${port} for ${users.join(", ")}`);
     })
     .catch((e) => console.error(`[preview] could not start tailnet listener: ${(e as Error).message}`));

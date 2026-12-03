@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { explain, gotoRevision, reply, savePref, setCompare, setDefaultAgent, setState, useStore } from "../store";
 import { tildify } from "../paths";
-import { Markdown } from "./Markdown";
 import { Composer, ThreadView, AgentChip, githubHandoff, isReviewSummary, pendingGithub } from "./Thread";
 import { gotoFile } from "../nav";
 import { formatKey } from "../commands";
 import { SessionPanel } from "./Session";
 import { RepoMap } from "./RepoMap";
 import { NextSteps } from "./NextSteps";
+import { PrDescription } from "./PrDescription";
 
 export function Panel() {
   const panel = useStore((s) => s.panel);
@@ -96,21 +96,14 @@ function Overview() {
         </div>
       </section>
 
+      <PrDescription />
+
       <NextSteps />
 
       <section>
         <h4>Where it lands</h4>
         <RepoMap />
       </section>
-
-      {review.description?.trim() && (
-        <section>
-          <h4>Description</h4>
-          <div className="desc">
-            <Markdown text={review.description} />
-          </div>
-        </section>
-      )}
 
       <section>
         <h4>

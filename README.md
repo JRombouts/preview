@@ -47,7 +47,20 @@ preview serve             # http://localhost:4317 (keep it running)
 it would change, and `--uninstall` removes it. Codex runs a new hook only once you trust it: run `/hooks` in Codex
 once. Sessions that were already running need a restart (in Claude Code, `/mcp` and reconnect).
 
-Then, in a repository:
+The everyday loop, from your coding session (Claude Code or Codex):
+
+1. Agree on a plan with the session, and let it write the code.
+2. Say *"start a preview"*. The session commits (it doesn't push) and calls `start_review` with the pull request's
+   title and description: the overview of the change set your colleagues will read. You get a link to the review,
+   with that description at the top of the Overview.
+3. Comment in the review. Your comments reach the session with your next message; it changes the code, answers in
+   your threads, and each round becomes a new revision of the same review (one review per branch). Edit the
+   description there, or ask the session to revise it; it never silently replaces your edit.
+4. When you're happy, Next steps says so: tell the session to push and open a draft pull request. It opens it with
+   the title and description exactly as they are in preview. The same review carries on with the pull request, and
+   your colleagues' comments show up in it.
+
+Or start a review yourself, in a repository:
 
 ```bash
 preview .                 # review the working tree of the current repo vs its default branch
@@ -213,7 +226,15 @@ Whatever happens, every job ends with a snapshot, so any file change shows up as
 
 ### MCP: let your interactive agent session pick up review comments
 
-`preview setup` registers the MCP server with Claude Code and Codex. Then, in that session: *"address my review comments"*. The agent calls `get_review_feedback`, edits the code,
+`preview setup` registers the MCP server with Claude Code and Codex. *"Start a preview"*: the session calls
+`start_review` with the checkout it edited (a worktree too) and the pull request's title and description. It gets the
+branch's review, or starts one against the default branch (or the branch below, for a stacked branch), links itself
+to it, and gives you the link. It revises the title and description with `set_pr_description`, and reads them back
+verbatim with `get_pr_description` when it opens the pull request. You edit them in the Overview; a session that
+wants to change your edit has to start from it. Once the pull request is open, the Overview shows its description
+on GitHub, and flags it when that differs from the draft you reviewed. Notes meant only for you go in
+`add_review_note`. *"Address my review
+comments"*: the agent calls `get_review_feedback`, edits the code,
 replies in threads with what it changed (`reply_to_thread`; resolving is yours, once you've checked it), drafts replies for GitHub for you to post (`draft_github_reply`), leaves notes for you (`add_review_note`), applies edits made
 by review agents (`get_review_changes`, `mark_review_changes_applied`), and calls `snapshot` so its work shows up
 as a new revision to review. The review is found from the session's directory: a review of that checkout, one
@@ -286,6 +307,8 @@ plain HTTP inside the WireGuard tunnel, so it is encrypted on the wire.
 Alternative: put `tailscale serve` in front (HTTPS, needs root once). Set `PREVIEW_REMOTE_PORT=4318` *without*
 `PREVIEW_TAILSCALE` to get a loopback listener that trusts the `Tailscale-User-Login` header tailscaled injects, then
 run `sudo tailscale serve --bg --https=8444 http://127.0.0.1:4318`.
+Set `PREVIEW_PUBLIC_URL` to the address you open (e.g. `https://<machine>.<tailnet>.ts.net:8444`), so the links your
+session gives you point there. With `PREVIEW_TAILSCALE=1` they already do.
 
 ## Data
 

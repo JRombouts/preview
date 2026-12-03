@@ -54,6 +54,11 @@ export async function reviewsFor(cwd: string, session?: string | null, opts: { w
     // a merged or closed PR's review is finished: the session moves on to the next one on its branch stack
     const state = prStatus(r)?.state;
     if (state === "MERGED" || state === "CLOSED") continue;
+    // a session that started the review (or that the reviewer pinned), wherever its checkout is
+    if (session && q1("select 1 as x from review_sessions where review_id = ? and session_id = ? and state = 'pinned'", r.id, session)) {
+      out.push(r);
+      continue;
+    }
     // the hook has a tight time budget: it never waits for a cold session scan (MCP calls do)
     const rs = session ? (opts.wait ? await reviewSessions(r).catch(() => null) : peekReviewSessions(r)) : null;
     if (session && rs?.linked.some((l) => l.index.sid === session)) {

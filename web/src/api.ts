@@ -48,6 +48,7 @@ export const api = {
   ) => req<{ thread: Thread; jobs: number[] }>("POST", `/api/reviews/${id}/threads`, b),
   reply: (tid: number, body: string, mode?: string, github = false, opts: { verbatim?: boolean; replacesDraft?: string } = {}) =>
     req<{ jobs: number[] }>("POST", `/api/threads/${tid}/comments`, { body, mode, github, ...opts }),
+  setPrDescription: (id: number, b: { title?: string; body?: string }) => req<{ review: Review }>("PUT", `/api/reviews/${id}/description`, { ...b, author: "me" }),
   postDraft: (tid: number, text: string) => req("POST", `/api/threads/${tid}/github-draft/post`, { text }),
   discardDraft: (tid: number) => req("DELETE", `/api/threads/${tid}/github-draft`),
   setThread: (tid: number, status: "open" | "resolved") => req("PATCH", `/api/threads/${tid}`, { status }),

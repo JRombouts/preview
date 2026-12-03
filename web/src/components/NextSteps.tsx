@@ -16,9 +16,10 @@ export const PUSH_PROMPT = "I've reviewed your commits: push them to the pull re
 export const MERGE_PROMPT = "The pull request has commits on GitHub that your branch doesn't: merge them into your branch, but don't push yet.";
 
 /** What to tell the session when it is time for GitHub. */
-function pushPrompt(o: { noPr: boolean; dirty: boolean; merge: boolean }): string {
+function pushPrompt(o: { noPr: boolean; dirty: boolean; merge: boolean; id: number | null }): string {
   if (o.merge) return MERGE_PROMPT;
-  if (o.noPr) return `I've reviewed this branch: ${o.dirty ? "commit the changes, " : ""}push it and open a draft pull request.`;
+  if (o.noPr)
+    return `I've reviewed this branch: ${o.dirty ? "commit the changes, " : ""}push it and open a draft pull request with the title and description of review #${o.id} in preview, unchanged (get_pr_description, review_id ${o.id}).`;
   return o.dirty ? "I've reviewed your changes: commit them and push them to the pull request." : PUSH_PROMPT;
 }
 
@@ -117,8 +118,9 @@ export function nextSteps({ threads, agents, sessions, revisions, review, rev, c
                 : step === "merged"
                   ? "Merged ✓"
                   : null;
-  const prompt = pushPrompt({ noPr, dirty, merge });
-  return { by, decide, queuedItems, target, step, label, newRev, latest, unreviewed, pr, unpushed, diverged, dirty, noPr, ghNewer, prompt, toAnswer, drafts, github: !!review?.pr_number };
+  const prompt = pushPrompt({ noPr, dirty, merge, id: review?.id ?? null });
+  const noDescription = noPr && (!review?.description?.trim() || (!review?.title_by && !!review?.description_by));
+  return { by, decide, queuedItems, target, step, label, newRev, latest, unreviewed, pr, unpushed, diverged, dirty, noPr, noDescription, ghNewer, prompt, toAnswer, drafts, github: !!review?.pr_number };
 }
 
 /** The threads that need the reviewer, in Next steps' order: to decide, to check, to answer on GitHub. */
@@ -306,7 +308,7 @@ export function NextSteps() {
             {n.diverged
               ? `GitHub has ${n.pr!.behind > 0 ? plural(n.pr!.behind, "commit") : "commits"} that your branch doesn't${n.pr!.ahead > 0 ? `, and your branch has ${plural(n.pr!.ahead, "commit")} that GitHub doesn't` : ""}. Have your session merge them (then review the merge here) before it pushes:`
               : n.noPr
-                ? `${n.pr!.ahead > 0 ? `${plural(n.pr!.ahead, "commit")} on no remote yet. ` : ""}When you're happy enough for colleagues to see it, your session pushes and opens the pull request; this review carries on with it (comments and all)${n.target ? `. Tell «${n.target.title}»` : ""}:`
+                ? `${n.pr!.ahead > 0 ? `${plural(n.pr!.ahead, "commit")} on no remote yet. ` : ""}${n.noDescription ? "The pull request's title and description aren't written yet: ask your session for them (they show up above, for you to edit). " : ""}When you're happy enough for colleagues to see it, your session pushes and opens the pull request with the title and description above; this review carries on with it (comments and all)${n.target ? `. Tell «${n.target.title}»` : ""}:`
                 : `${n.step === "push" ? "Everything is checked." : "When you're happy with what's here,"} Your session pushes when you tell it to${n.target ? ` («${n.target.title}»)` : ""}:`}
           </div>
           <div className="prompt">

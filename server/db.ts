@@ -192,6 +192,13 @@ const COLUMNS: [table: string, column: string, def: string][] = [
   ["reviews", "dev_repo", "text"],
   // JSON: where the PR stands on GitHub against the review (see PrStatus in reviews.ts)
   ["reviews", "pr_status", "text"],
+  // the pull request's title and description: who wrote the current text ("me", the session's name, or "github" once
+  // the PR is open and its description is mirrored here), when, and the draft if GitHub's differs from it
+  ["reviews", "description_by", "text"],
+  ["reviews", "description_at", "integer"],
+  ["reviews", "description_draft", "text"],
+  // who wrote the title as the pull request's title (null: the review's generated name)
+  ["reviews", "title_by", "text"],
 ];
 
 export function getDb(): DB {
