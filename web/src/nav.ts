@@ -171,6 +171,23 @@ export function gotoFile(path: string, line?: number, side: "head" | "base" = "h
 }
 
 /**
+ * Go to lines from–to of a file and select them (a tour stop): the cursor on the first line, the selection to the
+ * last, so the next action (c, E, r) is about exactly those lines.
+ */
+export function gotoLines(path: string, from: number, to: number) {
+  gotoFile(path, from);
+  if (to <= from) return;
+  const key = (line: number) => (nav.index.has(`${path}|a|${line}`) ? `${path}|a|${line}` : `${path}|c|${line}`);
+  let tries = 0;
+  const select = () => {
+    // once the cursor is on the first line (gotoFile may take a moment: details loading, a gap opening)
+    if (getState().cursor === key(from) && nav.index.has(key(to))) setState({ anchor: key(to) });
+    else if (tries++ < 25) setTimeout(select, 80);
+  };
+  setTimeout(select, 80);
+}
+
+/**
  * Bring a thread itself into view and highlight it: its row in the diff, or, for a thread on the whole change set or
  * on a file that is not in this diff (e.g. a GitHub comment on a file a later commit removed), its place in the
  * Threads tab.

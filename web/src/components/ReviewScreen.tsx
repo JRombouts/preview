@@ -8,6 +8,7 @@ import { attrShort } from "./Session";
 import { formatKey } from "../commands";
 import { openNextSteps, useNextSteps } from "./NextSteps";
 import { GithubReviewButton, GithubReviewDialog } from "./GithubReview";
+import { TourBar } from "./TourBar";
 
 export function ReviewScreen({ id }: { id: number }) {
   useEffect(() => {
@@ -56,6 +57,7 @@ export function ReviewScreen({ id }: { id: number }) {
         <Panel />
       </div>
       <GithubReviewDialog />
+      <TourBar />
     </div>
   );
 }

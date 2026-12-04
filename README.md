@@ -136,6 +136,7 @@ say which request produced each line.
 | `u` / `⇧U` | next / previous change that still needs review |
 | `h` | focus mode: hide everything you've already reviewed |
 | `n` / `p` | next / previous file · `t` or `⌘P` go to file · `z` center the cursor line |
+| `f` / `⇧F` | guided tour: next / previous stop (Esc ends it) |
 | `m` / `⇧M` | next / previous thread that needs you: to decide, your session's answers to check, GitHub replies to post (`⇧N` / `⇧P`: every thread) |
 | `c` | comment · `a` ask the default agent · `e` explain / diagram / benchmark · `⇧E` explain the whole change |
 | `w` | hide whitespace-only changes · `x` collapse file · `⇧X` full file context · `Enter` expand gap |
@@ -234,6 +235,11 @@ By default `@claude` runs `claude -p` and `@codex` runs `codex exec` in the revi
 whatever those CLIs are logged in with (your Claude Code / ChatGPT subscription, or API keys). Edits are only
 made when a comment asks for them (untick "agents may edit files" to forbid it); they are never committed, and they
 appear as a new revision.
+
+**Guided tours.** **Guided tour** asks an agent for a reading order through the change. Its answer lists the stops, one
+per line, and **Start tour** steps through them: each stop's lines are selected (so `c` or `E` is about exactly those),
+with what to look at there in a bar at the bottom. `f` goes to the next stop, `⇧F` back, Esc ends the tour. A stop in
+a file outside the change set is shown but has nothing to go to; a tour written for an earlier revision says so.
 
 Configure agents in `~/.local/share/preview/config.json` (or `$PREVIEW_CONFIG`):
 

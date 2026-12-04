@@ -69,6 +69,51 @@ export function forSession(author: string, body: string, agentIds: string[], pos
   return handoffText(body);
 }
 
+const TOUR_START = /^\s*<!--\s*tour\s*-->\s*$/i;
+const TOUR_END = /^\s*<!--\s*\/\s*tour\s*-->\s*$/i;
+// "3. `path:line` — what to look at" (or path:from-to; numbered or bulleted; any dash or a colon before the note)
+const TOUR_STOP = /^\s*(?:\d+[.)]|[-*])\s+`([^`\s]+?):(\d+)(?:[-–](\d+))?`\s*(?:[—–:-]\s*)?(.*)$/;
+
+export interface TourStop {
+  path: string;
+  line: number;
+  /** last line of the stop (the same as `line` for one line) */
+  end: number;
+  /** what to look at there (Markdown) */
+  note: string;
+}
+
+/**
+ * A guided tour in an agent's reply: the stops listed between `<!-- tour -->` and `<!-- /tour -->` (or the end), one
+ * per line as "1. `path:line` — note" (a note may go on over the next lines). Null when there is none.
+ */
+export function tourOf(body: string): { before: string; stops: TourStop[]; after: string } | null {
+  const lines = body.split("\n");
+  const i = lines.findIndex((l) => TOUR_START.test(l));
+  if (i < 0) return null;
+  const j = lines.findIndex((l, k) => k > i && TOUR_END.test(l));
+  const stops: TourStop[] = [];
+  for (const l of lines.slice(i + 1, j < 0 ? undefined : j)) {
+    const m = TOUR_STOP.exec(l);
+    if (m) {
+      const line = Number(m[2]);
+      stops.push({ path: m[1].replace(/^\.\//, ""), line, end: Math.max(line, Number(m[3] ?? line)), note: m[4].trim() });
+    } else if (l.trim() && stops.length) stops[stops.length - 1].note += (stops[stops.length - 1].note ? " " : "") + l.trim();
+  }
+  if (!stops.length) return null;
+  return {
+    before: lines.slice(0, i).join("\n").trim(),
+    stops,
+    after:
+      j < 0
+        ? ""
+        : lines
+            .slice(j + 1)
+            .join("\n")
+            .trim(),
+  };
+}
+
 const DRAFT_START = /^\s*<!--\s*github[- ]draft\s*-->\s*$/i;
 const DRAFT_END = /^\s*<!--\s*\/\s*github[- ]draft\s*-->\s*$/i;
 

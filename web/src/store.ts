@@ -4,7 +4,18 @@ import { useSyncExternalStore } from "react";
 import { api, fetchBlob } from "./api";
 import type { Agent, Attr, FileDetail, FileEntry, Job, ProvRange, Review, Revision, SessionsInfo, Template, Thread } from "./types";
 import type { PrStatus } from "../../server/reviews";
-import { githubReviewMode } from "../../server/handoff";
+import { githubReviewMode, type TourStop } from "../../server/handoff";
+
+/** A guided tour from an agent's reply, being followed stop by stop. */
+interface Tour {
+  threadId: number;
+  commentId: number;
+  /** inView: the file is part of the change set (else the stop is shown, but there is nothing to go to) */
+  stops: (TourStop & { inView: boolean })[];
+  index: number;
+  /** the revision the agent read when it wrote the tour (its line numbers are that revision's) */
+  writtenFor: number | null;
+}
 
 export interface ComposerTarget {
   path: string | null;
@@ -56,6 +67,8 @@ export interface State {
   help: boolean;
   /** the "Finish your review" dialog (the reviewer's review on GitHub) is open */
   ghReview: boolean;
+  /** a guided tour being followed (see tour.ts) */
+  tour: Tour | null;
   toasts: Toast[];
   defaultAgent: string;
   scrollTo: { key: string; nonce: number; align?: "center" | "start" } | null;
@@ -113,6 +126,7 @@ const initial: State = {
   palette: { open: false, mode: "all", query: "" },
   help: false,
   ghReview: false,
+  tour: null,
   toasts: [],
   defaultAgent: loadPref("agent", "claude"),
   scrollTo: null,

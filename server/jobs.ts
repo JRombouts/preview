@@ -58,7 +58,17 @@ export const TEMPLATES: Template[] = [
     mode: "read",
     scopes: ["changeset", "file"],
     hint: "Suggested reading order with notes",
-    ask: "Give the reviewer a guided tour of this change. Start with a 2-3 sentence summary of intent. Then give a numbered reading order: for each step, a `path:line` reference to where to look and one short paragraph about what to look for and how it connects to the previous step. Finish with what is NOT covered by the change (e.g. callers that might need updates).",
+    ask: [
+      "Give the reviewer a guided tour of this change. Start with a 2-3 sentence summary of intent.",
+      "Then the tour itself, 5-15 stops in reading order, in exactly this form (the review tool turns it into a tour the reviewer steps through, selecting each stop's lines):",
+      "",
+      "<!-- tour -->",
+      "1. `path/to/file.ext:120-134` — what to look at here and how it connects to the previous stop (one to three sentences)",
+      "2. `path/to/other.ext:57` — …",
+      "<!-- /tour -->",
+      "",
+      "One stop per line; repo-relative paths of files in the change; line numbers of the current version (a single line or a range). After the tour, say what is NOT covered by the change (e.g. callers that might need updates).",
+    ].join("\n"),
   },
   {
     id: "bigpicture",

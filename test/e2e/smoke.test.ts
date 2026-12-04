@@ -228,7 +228,7 @@ const posts = () =>
     .filter((c) => c.args.slice(0, 3).join(" ") === "api -X POST");
 
 test(
-  "a colleague's pull request: their comment is there; a comment with an @mention goes into the review; Markdown renders; the review is submitted",
+  "a colleague's pull request: their comment is there; a comment with an @mention goes into the review; a guided tour steps through its stops; Markdown renders; the review is submitted",
   { timeout: 120_000 },
   async () => {
     const { page, errors } = await open();
@@ -255,6 +255,36 @@ test(
     await page.locator(".tag.pending").first().waitFor();
     await page.locator(".topbar button", { hasText: "Finish your review (1)" }).waitFor();
     assert.equal(posts().length, 0, "nothing goes to GitHub before the review is submitted");
+
+    // a guided tour from an agent: start it, its first stop's lines are selected, F goes on, Esc ends it
+    const tour = [
+      "Here is the tour.",
+      "",
+      "<!-- tour -->",
+      "1. `src/cart.py:5-7` — `total` applies the discount",
+      "2. `docs/guide.md:3` — what customers read",
+      "<!-- /tour -->",
+    ].join("\n");
+    const posted = await fetch(`${base}/api/reviews/${reviewId}/threads`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-review": "1" },
+      body: JSON.stringify({ body: tour, author: "claude" }),
+    });
+    assert.equal(posted.status, 200);
+    await page
+      .locator(".panel button", { hasText: /^Threads/ })
+      .first()
+      .click();
+    await page.locator(".tour-card button", { hasText: "Start tour" }).click();
+    await page.locator(".tour-bar", { hasText: "stop 1 of 2" }).waitFor();
+    await page.locator(".line.cursor", { hasText: "def total" }).waitFor();
+    await page.locator(".line.sel", { hasText: "return round" }).waitFor();
+    assert.equal(await page.locator(".line.sel").count(), 3, "the stop's three lines are selected");
+    await page.keyboard.press("f");
+    await page.locator(".tour-bar", { hasText: "stop 2 of 2" }).waitFor();
+    await page.locator(".line.cursor", { hasText: "minus their discount code" }).waitFor();
+    await page.keyboard.press("Escape");
+    await page.locator(".tour-bar").waitFor({ state: "detached" });
 
     // the guide, rendered, with the change marked
     await page
