@@ -41,6 +41,16 @@ export function endTour() {
   setState({ tour: null, anchor: null });
 }
 
+/**
+ * Whether the selection is still the one the tour made (the current stop's lines) rather than lines the reviewer chose
+ * since: Esc then ends the tour at once instead of first clearing a selection the reviewer didn't make.
+ */
+export function tourSelection(): boolean {
+  const { tour: t, anchor } = getState();
+  const st = t?.stops[t.index];
+  return !!st && (anchor === `${st.path}|a|${st.end}` || anchor === `${st.path}|c|${st.end}`);
+}
+
 /** Go to the current stop (when its file is in view). */
 export function show() {
   const t = getState().tour;

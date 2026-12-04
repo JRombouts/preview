@@ -268,7 +268,7 @@ test(
     await page.keyboard.press("d");
     await page.locator(".line").first().waitFor();
 
-    // a guided tour from an agent: start it, its first stop's lines are selected, F goes on, Esc ends it
+    // a guided tour from an agent: start it, its first stop's lines are selected, F goes on, ⇧F back, Esc ends it
     const tour = [
       "Here is the tour.",
       "",
@@ -295,8 +295,14 @@ test(
     await page.keyboard.press("f");
     await page.locator(".tour-bar", { hasText: "stop 2 of 2" }).waitFor();
     await page.locator(".line.cursor", { hasText: "minus their discount code" }).waitFor();
+    // back to the first stop; one Esc ends the tour there too (its selection goes with it)
+    await page.keyboard.press("Shift+F");
+    await page.locator(".tour-bar", { hasText: "stop 1 of 2" }).waitFor();
+    await page.locator(".line.sel", { hasText: "return round" }).waitFor();
+    assert.equal(await page.locator(".line.sel").count(), 3);
     await page.keyboard.press("Escape");
     await page.locator(".tour-bar").waitFor({ state: "detached" });
+    assert.equal(await page.locator(".line.sel").count(), 0);
 
     // the review: what will be posted, then approve
     await page.locator(".topbar button", { hasText: "Finish your review" }).click();

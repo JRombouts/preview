@@ -21,7 +21,7 @@ import {
 import { DEFAULT_WIDTHS } from "./components/Resizer";
 import { jumpToMine } from "./components/NextSteps";
 import { actionTarget, activateRow, currentFile, gotoFile, moveCursor, nav, nextBlock, nextFile, nextUnreviewed, setCursor, toggleMarkdown } from "./nav";
-import { endTour, tourStep } from "./tour";
+import { endTour, tourStep, tourSelection } from "./tour";
 
 export interface Command {
   id: string;
@@ -518,8 +518,8 @@ export const commands: Command[] = [
       else if (s.ghReview) setState({ ghReview: false });
       else if (s.composer) setState({ composer: null });
       else if (s.turnFocus) setState({ turnFocus: null });
+      else if (s.tour && (!s.anchor || tourSelection())) endTour();
       else if (s.anchor) setState({ anchor: null });
-      else if (s.tour) endTour();
       else (document.activeElement as HTMLElement | null)?.blur?.();
     },
   },
