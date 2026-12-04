@@ -136,9 +136,28 @@ export interface RunRequest {
   /** OpenAI-style conversation for stateless agents */
   messages?: { role: "system" | "user" | "assistant"; content: string }[];
   scratchDir?: string;
+  /**
+   * the working directory is a checkout of someone else's code, cloned from GitHub: its own agent configuration
+   * must not run (in `claude -p` a project's hooks run and its MCP servers start unasked)
+   */
+  untrusted?: boolean;
   onActivity: (line: string) => void;
   signal: AbortSignal;
 }
+
+/**
+ * claude flags for a checkout of someone else's code: only the user's own settings (no project or local settings,
+ * so no project hooks, env or permissions), no MCP servers, no hooks at all.
+ */
+const UNTRUSTED_CLAUDE_ARGS = [
+  "--setting-sources",
+  "user",
+  "--strict-mcp-config",
+  "--mcp-config",
+  '{"mcpServers":{}}',
+  "--settings",
+  '{"disableAllHooks":true}',
+];
 
 export interface RunResult {
   text: string;
@@ -271,6 +290,7 @@ async function runClaude(req: RunRequest): Promise<RunResult> {
       READ_ONLY_BASH.map((c) => `Bash(${c}:*)`).join(","),
     );
   } else args.push("--permission-mode", "acceptEdits", "--allowedTools", "Bash", "--disallowedTools", AGENT_DENIED_TOOLS.join(","));
+  if (req.untrusted) args.push(...UNTRUSTED_CLAUDE_ARGS);
   if (req.scratchDir) args.push("--add-dir", req.scratchDir);
   for (const d of req.addDirs ?? []) args.push("--add-dir", d);
   args.push(...(a.args ?? []));
