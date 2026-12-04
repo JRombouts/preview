@@ -1,5 +1,9 @@
 # preview
 
+[![CI](https://github.com/JRombouts/preview/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/JRombouts/preview/actions/workflows/ci.yml?query=branch%3Amain)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Node ≥ 22.13](https://img.shields.io/badge/node-%E2%89%A5%2022.13-339933.svg)](package.json)
+
 A local web app for reviewing (mostly agent-written) change sets. It is optimised for one thing: human
 understanding of what changed, and of what changed **since you last looked**.
 
