@@ -174,6 +174,21 @@ export async function createReview(input: CreateReviewInput): Promise<ReviewRow>
       t,
       t,
     );
+    // where the PR stands, and whose it is from the start (a colleague's: comments go into the GitHub review)
+    const status: PrStatus = {
+      state: co.info.state ?? null,
+      draft: !!co.info.isDraft,
+      url: co.info.url ?? null,
+      prHead: co.headSha,
+      head: co.headSha,
+      ahead: 0,
+      behind: 0,
+      diverged: false,
+      local: false,
+      author: co.info.author?.login ?? null,
+      at: t,
+    };
+    exec("update reviews set pr_status = ? where id = ?", JSON.stringify(status), id);
     await snapshot(getReview(id), "created");
     const { syncGithubComments } = await import("./ghcomments.ts");
     await syncGithubComments(getReview(id));
