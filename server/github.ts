@@ -72,7 +72,7 @@ export async function prView(ref: PrRef): Promise<PrInfo> {
 }
 
 /** GitHub slug for a remote URL, if it points at github.com. */
-export function slugFromUrl(url: string): string | null {
+function slugFromUrl(url: string): string | null {
   const m = /github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/.exec(url.trim());
   return m ? m[1] : null;
 }

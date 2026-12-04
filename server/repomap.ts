@@ -9,12 +9,12 @@
 import { runRaw } from "./git.ts";
 import { revision, type ReviewRow } from "./reviews.ts";
 
-export const WEIGHT_CAP = 256 * 1024;
+const WEIGHT_CAP = 256 * 1024;
 const BINARY_CAP = 8 * 1024;
 const BINARY = /(\.min\.js|\.map|\.(svg|png|jpe?g|gif|webp|bmp|tiff?|ico|icns|psd|pdf|zip|gz|tgz|bz2|xz|7z|tar|jar|whl|so|dylib|dll|exe|bin|o|a|pyc|npy|npz|pkl|pt|pth|onnx|h5|hdf5|ckpt|safetensors|tflite|mp3|mp4|mov|avi|mkv|wav|flac|ogg|webm|woff2?|ttf|otf|eot|sqlite|db|parquet|feather|arrow))$/i;
 
 /** How much area a file gets on the map. */
-export function weightOf(path: string, bytes: number): number {
+function weightOf(path: string, bytes: number): number {
   return Math.max(1, Math.min(bytes, BINARY.test(path) ? BINARY_CAP : WEIGHT_CAP));
 }
 

@@ -7,7 +7,6 @@ const requested = new Set<string>();
 const listeners = new Set<Listener>();
 let worker: Worker | null = null;
 let styleEl: HTMLStyleElement | null = null;
-let version = 0;
 
 function ensureWorker() {
   if (worker) return worker;
@@ -27,7 +26,6 @@ function ensureWorker() {
       styleEl.appendChild(document.createTextNode(css));
     }
     tokens.set(sha, lines);
-    version++;
     schedule();
   };
   return worker;
@@ -56,8 +54,4 @@ export function getTokens(sha: string | null | undefined): number[][] | null | u
 export function onHighlight(l: Listener): () => void {
   listeners.add(l);
   return () => listeners.delete(l);
-}
-
-export function highlightVersion() {
-  return version;
 }

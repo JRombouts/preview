@@ -13,7 +13,7 @@ interface Item {
 }
 
 /** Subsequence fuzzy match with bonuses for word starts and runs. Returns -1 when no match. */
-export function fuzzy(q: string, s: string): number {
+function fuzzy(q: string, s: string): number {
   if (!q) return 0;
   const ql = q.toLowerCase();
   const sl = s.toLowerCase();

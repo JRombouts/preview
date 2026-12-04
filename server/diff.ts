@@ -75,7 +75,7 @@ export function parsePatch(text: string): Map<string, PatchFile> {
   return out;
 }
 
-export function countLines(text: string | null): number {
+function countLines(text: string | null): number {
   if (!text) return 0;
   let n = 0;
   for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) n++;
@@ -84,7 +84,7 @@ export function countLines(text: string | null): number {
 }
 
 /** newToOld[n] = old line for new line n (1-based), or 0 if the new line has no counterpart. */
-export function newToOldMap(hunks: Hunk[], newCount: number): Int32Array {
+function newToOldMap(hunks: Hunk[], newCount: number): Int32Array {
   const map = new Int32Array(newCount + 1);
   let o = 1;
   let n = 1;
@@ -95,21 +95,6 @@ export function newToOldMap(hunks: Hunk[], newCount: number): Int32Array {
     o += h.oldCount;
   }
   while (n <= newCount) map[n++] = o++;
-  return map;
-}
-
-/** oldToNew[o] = new line for old line o, or 0 if it was removed/replaced. */
-export function oldToNewMap(hunks: Hunk[], oldCount: number): Int32Array {
-  const map = new Int32Array(oldCount + 1);
-  let o = 1;
-  let n = 1;
-  for (const h of hunks) {
-    const of = hunkOldFrom(h);
-    while (o < of && o <= oldCount) map[o++] = n++;
-    n += h.newCount;
-    o += h.oldCount;
-  }
-  while (o <= oldCount) map[o++] = n++;
   return map;
 }
 

@@ -9,7 +9,7 @@
 import { Git, LRU, NULL_SHA, splitLines } from "./git.ts";
 import { Hunk, addedLines, deletedLines, hunkNewFrom, hunkOldFrom, parsePatch } from "./diff.ts";
 
-export type FileStatus = "A" | "M" | "D" | "R" | "C" | "T";
+type FileStatus = "A" | "M" | "D" | "R" | "C" | "T";
 
 export interface FileChange {
   path: string;
@@ -32,7 +32,7 @@ export interface FileChange {
   large: boolean;
 }
 
-export interface MovedRef {
+interface MovedRef {
   path: string;
   line: number;
   /** true when the moved text also changed whitespace/indentation */
@@ -66,7 +66,7 @@ const GENERATED_PATTERNS: RegExp[] = [
   /\.g\.dart$/,
 ];
 
-export function looksGenerated(path: string): boolean {
+function looksGenerated(path: string): boolean {
   return GENERATED_PATTERNS.some((re) => re.test(path));
 }
 
@@ -181,7 +181,7 @@ function findLoose(patches: Map<string, { oldBlob: string; newBlob: string; hunk
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
 /** Directory-first, then natural name order (file2 < file10): matches how people read a tree. */
-export function comparePaths(a: string, b: string): number {
+function comparePaths(a: string, b: string): number {
   const as = a.split("/");
   const bs = b.split("/");
   const n = Math.min(as.length, bs.length);
@@ -363,7 +363,7 @@ const lsCache = new LRU<string, Promise<Map<string, string>>>(128);
 export async function blobAt(git: Git, tree: string, path: string): Promise<string | null> {
   return (await treeIndex(git, tree)).get(path) ?? null;
 }
-export function treeIndex(git: Git, tree: string): Promise<Map<string, string>> {
+function treeIndex(git: Git, tree: string): Promise<Map<string, string>> {
   const key = `${git.dir}|${tree}`;
   let p = lsCache.get(key);
   if (!p) {

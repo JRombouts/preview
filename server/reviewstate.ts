@@ -47,14 +47,14 @@ export interface MarkRow {
   created_at: number;
 }
 
-export interface LineState {
+interface LineState {
   reviewed: boolean;
   seen: boolean;
   /** true when the line was not part of the change at the reviewer's baseline */
   fresh: boolean;
 }
 
-export interface Ghost {
+interface Ghost {
   /** insert after this new-side line (0 = before first line) */
   after: number;
   lines: { line: number; text: string }[];
@@ -96,7 +96,7 @@ export function makeCtx(git: Git, revs: RevisionRow[], marks: MarkRow[], checkpo
   return { git, revs, bySeq: new Map(revs.map((r) => [r.seq, r])), marks, marksByPath, checkpoints: cps };
 }
 
-export function parseRanges(json: string): [number, number][] {
+function parseRanges(json: string): [number, number][] {
   try {
     return JSON.parse(json);
   } catch {
@@ -134,7 +134,7 @@ export async function pathAt(ctx: StateCtx, rev: RevisionRow, k: RevisionRow, pa
 }
 
 /** All marks that concern this file, across revisions (following renames), in chronological order. */
-export async function marksForFile(ctx: StateCtx, rev: RevisionRow, path: string): Promise<MarkRow[]> {
+async function marksForFile(ctx: StateCtx, rev: RevisionRow, path: string): Promise<MarkRow[]> {
   const seqs = new Set(ctx.marks.map((m) => m.rev_seq));
   const out: MarkRow[] = [];
   for (const s of seqs) {
@@ -148,7 +148,7 @@ export async function marksForFile(ctx: StateCtx, rev: RevisionRow, path: string
 }
 
 /** Apply marks (chronologically) onto `lines` of `blob`. */
-export async function applyMarks(
+async function applyMarks(
   git: Git,
   marks: MarkRow[],
   side: "head" | "base",

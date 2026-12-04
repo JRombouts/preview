@@ -17,13 +17,13 @@ import { spawn } from "node:child_process";
 import { q } from "./db.ts";
 import { env } from "./env.ts";
 
-export function claudeProjectsDir(): string {
+function claudeProjectsDir(): string {
   return env("CLAUDE_PROJECTS") || path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"), "projects");
 }
 
 export const SESSION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-export interface EditRec {
+interface EditRec {
   id: string;
   tool: string;
   /** absolute path as the session saw it */
@@ -428,7 +428,7 @@ function emptyIndex(sid: string, file: string): SessionIndex {
 }
 
 /** Bring a session's index up to date with its transcript (cheap when nothing was appended). */
-export function refreshIndex(sid: string, file: string): Promise<SessionIndex> {
+function refreshIndex(sid: string, file: string): Promise<SessionIndex> {
   return withFileLock(file, () => refreshIndexNow(sid, file));
 }
 
@@ -491,7 +491,7 @@ function readHead(sid: string, file: string, size: number, mtimeMs: number): Fil
 let listCache: { at: number; files: FileHead[] } | null = null;
 
 /** All top-level session transcripts (cached for a few seconds). */
-export function listTranscripts(): FileHead[] {
+function listTranscripts(): FileHead[] {
   if (listCache && Date.now() - listCache.at < 4000) return listCache.files;
   const root = claudeProjectsDir();
   const out: FileHead[] = [];
@@ -527,11 +527,6 @@ export function listTranscripts(): FileHead[] {
   return out;
 }
 
-export function transcriptFor(sid: string): FileHead | null {
-  if (!SESSION_ID_RE.test(sid)) return null;
-  return listTranscripts().find((f) => f.sid === sid) ?? null;
-}
-
 // ---------------------------------------------------------------------------------------------------------
 // Repository identity
 
@@ -557,7 +552,7 @@ function git(cwd: string, args: string[]): Promise<string | null> {
   });
 }
 
-export function slugOf(url: string | null): string | null {
+function slugOf(url: string | null): string | null {
   if (!url) return null;
   const m = /github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/.exec(url.trim());
   return m ? m[1].toLowerCase() : null;
@@ -674,11 +669,6 @@ export function branchTurns(s: SessionIndex, branch: string | null): Turn[] {
 
 export function turnKey(sid: string, idx: number): string {
   return `${sid}:${idx}`;
-}
-
-export function parseTurnKey(key: string): { sid: string; idx: number } | null {
-  const m = /^([0-9a-f-]{36}):(\d+)$/.exec(key);
-  return m && SESSION_ID_RE.test(m[1]) ? { sid: m[1], idx: Number(m[2]) } : null;
 }
 
 export function sessionTitle(s: SessionIndex): string {

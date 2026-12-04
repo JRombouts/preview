@@ -4,7 +4,7 @@
 import { Fragment, memo, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Row, estimateRow, fileRows } from "../rows";
-import { ensureDetails, getState, markFile, markSeen, setCompare, setState, toggleReviewed, useStore, explain, MarkTarget, provAt, openAttr, noteVisibleFiles } from "../store";
+import { ensureDetails, getState, markFile, markSeen, setCompare, setState, useStore, explain, MarkTarget, provAt, openAttr, noteVisibleFiles } from "../store";
 import { attrColor, attrShort, viaText } from "./Session";
 import { getTokens, onHighlight, requestHighlight } from "../highlight";
 import { nav, isLine, isMd, setCursor, gotoFile, toggleMarkdown } from "../nav";
@@ -658,4 +658,3 @@ function SelectionBar() {
   );
 }
 
-export { toggleReviewed };

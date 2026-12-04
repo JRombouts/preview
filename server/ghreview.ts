@@ -186,7 +186,7 @@ async function planItems(review: ReviewRow, prHead: string | null): Promise<{ it
     else if (!diff) {
       // the PR head is not known or not here: nothing can be placed (submitting fetches it first)
       item = { ...base, kind: "file", where, text: row.body, note: "Not placed yet: the pull request's latest commit is not here (sync with g p)." };
-    } else item = await placeOnDiff(review, diff, t, at?.anchor?.path ?? t.path, base, row.body, where);
+    } else item = await placeOnDiff(diff, t, at?.anchor?.path ?? t.path, base, row.body, where);
     roots.set(t.id, item.kind);
     items.push(item);
   }
@@ -194,7 +194,6 @@ async function planItems(review: ReviewRow, prHead: string | null): Promise<{ it
 }
 
 async function placeOnDiff(
-  review: ReviewRow,
   diff: NonNullable<Awaited<ReturnType<typeof githubDiff>>>,
   t: ThreadRow,
   path: string,

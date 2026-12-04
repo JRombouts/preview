@@ -18,7 +18,7 @@ export function clampWidth(key: Key, w: number): number {
   return Math.round(Math.min(max, Math.max(MIN[key], w)));
 }
 
-export function setWidth(key: Key, w: number, persist = true) {
+function setWidth(key: Key, w: number, persist = true) {
   const v = clampWidth(key, w);
   setState({ [key]: v } as never);
   if (persist) savePref(key, v);

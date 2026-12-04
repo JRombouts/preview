@@ -137,7 +137,7 @@ export interface JobRow {
   finished_at: number | null;
 }
 
-export function jobDTO(j: JobRow) {
+function jobDTO(j: JobRow) {
   return { ...j, activity: JSON.parse(j.activity || "[]") as string[] };
 }
 

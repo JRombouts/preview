@@ -80,7 +80,7 @@ export interface LineMeta {
   ir?: [number, number][];
 }
 
-export interface Ghost {
+interface Ghost {
   after: number;
   lines: { line: number; text: string }[];
   fromRev: number;
@@ -176,7 +176,7 @@ export interface Template {
 
 // ---- authoring sessions & provenance ----
 
-export interface SessionInfo {
+interface SessionInfo {
   sid: string;
   title: string;
   state: "auto" | "pinned";

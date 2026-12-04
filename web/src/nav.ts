@@ -262,7 +262,7 @@ function blockNeedsReview(i: number): boolean {
 }
 
 /** Rows covered by the current selection (anchor..cursor), or null. */
-export function selectionRange(): [number, number] | null {
+function selectionRange(): [number, number] | null {
   const s = getState();
   if (!s.cursor) return null;
   const c = nav.index.get(s.cursor);
