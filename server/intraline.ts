@@ -4,7 +4,7 @@
 import { diffArrays } from "diff";
 import { Hunk, hunkNewFrom, hunkOldFrom } from "./diff.ts";
 
-export type Ranges = [number, number][];
+type Ranges = [number, number][];
 
 export interface IntraResult {
   /** new line -> char ranges changed */

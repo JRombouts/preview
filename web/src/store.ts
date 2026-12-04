@@ -156,7 +156,7 @@ export function setState(p: Partial<State> | ((s: State) => Partial<State>)) {
   state = { ...state, ...patch };
   for (const l of listeners) l();
 }
-export function subscribe(l: () => void) {
+function subscribe(l: () => void) {
   listeners.add(l);
   return () => listeners.delete(l);
 }
@@ -197,7 +197,7 @@ export async function openReview(id: number) {
   }
 }
 
-export async function loadFiles(opts: { keepDetails?: boolean } = {}) {
+async function loadFiles(opts: { keepDetails?: boolean } = {}) {
   const s = state;
   if (!s.reviewId) return;
   const token = loadToken;
@@ -224,7 +224,7 @@ export async function loadThreads() {
   setState({ threads });
 }
 
-export async function loadJobs() {
+async function loadJobs() {
   const s = state;
   if (!s.reviewId) return;
   const jobs = await api.jobs(s.reviewId);
@@ -413,7 +413,7 @@ function startPrefetch() {
   prefetchTimer = window.setTimeout(step, 600);
 }
 
-export async function refreshDetails(paths: string[]) {
+async function refreshDetails(paths: string[]) {
   const s = state;
   if (!paths.length || !s.reviewId) return;
   const ds = await api.details(s.reviewId, { rev: s.rev, ws: s.ws, compare: s.compare, paths });
@@ -646,7 +646,7 @@ export function prStatusOf(review: Review | null): PrStatus | null {
 }
 
 /** Whether the reviewer's new comments go into their GitHub review (see githubReviewMode). */
-export function reviewModeOf(s: Pick<State, "review" | "sessions">): boolean {
+function reviewModeOf(s: Pick<State, "review" | "sessions">): boolean {
   const pr = prStatusOf(s.review);
   return githubReviewMode({
     hasPr: !!s.review?.gh_slug && !!s.review?.pr_number,
@@ -742,7 +742,7 @@ export function setDefaultAgent(id: string) {
 // ---------------------------------------------------------------------------------------------------------
 // Authoring sessions & provenance
 
-export async function loadSessions() {
+async function loadSessions() {
   const id = state.reviewId;
   if (!id) return;
   try {
@@ -766,7 +766,7 @@ const provQueue: string[] = [];
 const provInflight = new Set<string>();
 let provPumping = false;
 
-export function ensureProv(paths: string[]) {
+function ensureProv(paths: string[]) {
   if (!state.showProv) return;
   const missing = paths.filter((p) => !state.prov.has(p) && !provInflight.has(p) && !provQueue.includes(p));
   if (!missing.length) return;
@@ -815,7 +815,7 @@ export function ensureProvForSessionTab() {
 }
 
 /** Recompute provenance for every file that has it (after a session's turn ended). */
-export function reloadProv() {
+function reloadProv() {
   const paths = [...new Set([...state.prov.keys(), ...visibleFiles])];
   provQueue.length = 0;
   setState({ prov: new Map() });

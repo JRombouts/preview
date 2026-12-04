@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # the oldest Node the package supports (engines), and the current LTS
+        node: ["22", "24"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      # also builds the UI: the package's prepare step runs `vite build`
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run knip
+      - run: npm test
+        env:
+          # the tests bring their own stand-in for `gh`; anything else that tries it gets an error, not GitHub
+          PREVIEW_GH: /bin/false

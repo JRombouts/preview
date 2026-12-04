@@ -3,13 +3,12 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
-import { ensureProvForSessionTab, setAuthorPref, setSessionLink, setState, setTurnFocus, toggleProv, useStore } from "../store";
+import { ensureProvForSessionTab, setAuthorPref, setSessionLink, setTurnFocus, toggleProv, useStore } from "../store";
 import { tildify } from "../paths";
 import type { Attr, TurnDetailInfo, TurnInfo, Via } from "../types";
 import { gotoFile } from "../nav";
 import { Markdown } from "./Markdown";
 import { Composer } from "./Thread";
-import { formatKey } from "../commands";
 
 // ---- helpers shared with the diff -----------------------------------------------------------------------
 
@@ -367,6 +366,3 @@ function TurnCard({ t: t0, lines, selected, highlighted }: { t: TurnInfo; lines:
   );
 }
 
-export function openSessionTab() {
-  setState({ panel: "session" });
-}

@@ -16,7 +16,9 @@
     "build": "vite build",
     "start": "tsx server/main.ts",
     "test": "node --import tsx --test --test-reporter=spec test/*.test.ts",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "knip": "knip",
+    "check": "npm run typecheck && npm run knip && npm test"
   },
   "engines": {
     "node": ">=22.13"
@@ -35,6 +37,7 @@
     "@vitejs/plugin-react": "^6.3.0",
     "concurrently": "^10.0.7",
     "dompurify": "^3.5.0",
+    "knip": "^6.51.1",
     "marked": "^18.3.0",
     "mermaid": "^12.3.0",
     "playwright-core": "^1.65.1",

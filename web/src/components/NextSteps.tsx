@@ -12,9 +12,9 @@ import { copyText } from "../clipboard";
 import { draftStale } from "./Thread";
 import type { Thread } from "../types";
 
-export const HANDOVER_PROMPT = "Work through the review feedback; read it with get_review_feedback.";
-export const PUSH_PROMPT = "I've reviewed your commits: push them to the pull request.";
-export const MERGE_PROMPT = "The pull request has commits on GitHub that your branch doesn't: merge them into your branch, but don't push yet.";
+const HANDOVER_PROMPT = "Work through the review feedback; read it with get_review_feedback.";
+const PUSH_PROMPT = "I've reviewed your commits: push them to the pull request.";
+const MERGE_PROMPT = "The pull request has commits on GitHub that your branch doesn't: merge them into your branch, but don't push yet.";
 
 /** What to tell the session when it is time for GitHub. */
 function pushPrompt(o: { noPr: boolean; dirty: boolean; merge: boolean; id: number | null }): string {
@@ -38,7 +38,7 @@ export function useNextSteps() {
   return useMemo(() => nextSteps({ threads, agents, sessions, revisions, review, rev, compare, progress }), [threads, agents, sessions, revisions, review, rev, compare, progress]);
 }
 
-export function nextSteps({ threads, agents, sessions, revisions, review, rev, compare, progress }: StepsInput) {
+function nextSteps({ threads, agents, sessions, revisions, review, rev, compare, progress }: StepsInput) {
   const target = targetSession(sessions);
   const delivered = deliveredToTarget(sessions);
   const ids = agents.map((a) => a.id);
@@ -125,7 +125,7 @@ export function nextSteps({ threads, agents, sessions, revisions, review, rev, c
 }
 
 /** The threads that need the reviewer, in Next steps' order: to decide, to check, to answer on GitHub. */
-export function threadsForMe(s: StepsInput): { list: Thread[]; kind: Map<number, string> } {
+function threadsForMe(s: StepsInput): { list: Thread[]; kind: Map<number, string> } {
   const n = nextSteps(s);
   const kind = new Map<number, string>();
   for (const t of n.decide) kind.set(t.id, "to decide");

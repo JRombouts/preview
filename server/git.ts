@@ -10,7 +10,7 @@ import { copyFileSync, existsSync, mkdtempSync, rmSync, statSync, utimesSync } f
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-export class GitError extends Error {
+class GitError extends Error {
   constructor(
     message: string,
     public args: string[],
@@ -137,7 +137,6 @@ export class LRU<K, V> {
   }
 }
 
-export const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 export const NULL_SHA = "0000000000000000000000000000000000000000";
 
 export class Git {
@@ -249,7 +248,7 @@ export class Git {
   }
 }
 
-export function isBinary(buf: Buffer): boolean {
+function isBinary(buf: Buffer): boolean {
   const n = Math.min(buf.length, 8000);
   for (let i = 0; i < n; i++) if (buf[i] === 0) return true;
   return false;

@@ -27,16 +27,16 @@ export type Row =
   | { t: "composer"; key: string; path: string }
   | { t: "end"; key: string; path: string };
 
-export const LINE_H = 20;
-export const IMAGE_ROW_H = 300;
+const LINE_H = 20;
+const IMAGE_ROW_H = 300;
 
 /** Extensions previewed as images; the server serves exactly these (IMAGE_TYPES in server/app.ts). */
-export function imageExt(path: string | null | undefined): string | null {
+function imageExt(path: string | null | undefined): string | null {
   const m = path ? /\.(png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i.exec(path) : null;
   return m ? m[1].toLowerCase() : null;
 }
 
-export function lineKey(path: string, kind: "ctx" | "add" | "del", o: number, n: number) {
+function lineKey(path: string, kind: "ctx" | "add" | "del", o: number, n: number) {
   return kind === "del" ? `${path}|d|${o}` : kind === "add" ? `${path}|a|${n}` : `${path}|c|${n}`;
 }
 

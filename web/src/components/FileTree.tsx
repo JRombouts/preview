@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useStore } from "../store";
-import { gotoFile, nav } from "../nav";
+import { gotoFile } from "../nav";
 import type { FileEntry } from "../types";
 
 interface Node {
@@ -151,4 +151,3 @@ function Ring({ pct, done }: { pct: number; done: boolean }) {
   );
 }
 
-export { nav };
