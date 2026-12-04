@@ -135,6 +135,7 @@ say which request produced each line.
 | `m` / `⇧M` | next / previous thread that needs you: to decide, your session's answers to check, GitHub replies to post (`⇧N` / `⇧P`: every thread) |
 | `c` | comment · `a` ask the default agent · `e` explain / diagram / benchmark · `⇧E` explain the whole change |
 | `w` | hide whitespace-only changes · `x` collapse file · `⇧X` full file context · `Enter` expand gap |
+| `d` | Markdown files rendered (their changes marked) or as source |
 | `v` | compare revisions (interdiff) · `⇧V` what changed in the last revision · `.` load latest revision |
 | `s` | why is this line here? Opens the session turn that wrote it and highlights that turn's lines (`Esc` clears) |
 | `⇧O` | turn chips on the lines: full labels → short (`T26`) → hidden; the gutter stripe stays (also the `T26 · …` button in the top bar) |
@@ -185,6 +186,18 @@ included, **Source** shows the raw text, and newlines are line breaks, as on Git
 text as you; it is refused if the session changed the draft after you read it. **Edit…** posts your edited text as
 you leave it, and **Discard** drops the draft. Nothing is posted until you click. A draft written before you replied
 on GitHub is marked, so it doesn't go out as a second reply.
+
+**Markdown, rendered.** Press `d` (or **Rendered** in a Markdown file's header) to read `.md` files as formatted
+documents instead of source; the choice is remembered. Each paragraph, heading, list, table or code block is one
+block. A changed block has a bar, with inserted words highlighted and removed words struck through where they were;
+**before** shows it as it was. New blocks are green, and removed ones are shown where they were. Diagrams are
+drawn, and images come from the revision you're looking at (images with a full URL, such as badges, load from
+their site). Links to other files in the change go to them, and
+`#anchor` links scroll to their heading. Review works per block: `j`/`k` and `u` stop at changed blocks, `r` marks a
+block's changed lines reviewed, `c` comments on its lines, and the threads on a block's lines show under it. The
+interdiff (`Δ since rN`, `v`) works the same way. Line-level details stay in the source view: which session turn
+wrote each line, lines removed since your review, and selecting single lines. Focus mode (`h`) doesn't hide
+reviewed blocks, so the document stays readable.
 
 **Where it lands** (Overview tab) maps the whole repository as a treemap, with area = file size (capped; images and
 other binary assets count little). The changed files are coloured by lines changed, or by lines you still have to

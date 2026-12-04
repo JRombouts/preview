@@ -1867,3 +1867,180 @@ body.resizing .sidebar {
   background: var(--bg);
   color: var(--fg);
 }
+
+/* ---- Markdown files, rendered (with their changes marked) ---------------------------------------------- */
+.seg {
+  display: inline-flex;
+}
+.seg .mini {
+  border-radius: 0;
+}
+.seg .mini + .mini {
+  margin-left: -1px;
+}
+.seg .mini:first-child {
+  border-radius: 4px 0 0 4px;
+}
+.seg .mini:last-child {
+  border-radius: 0 4px 4px 0;
+}
+.seg .mini.on {
+  background: var(--accent-bg);
+  color: var(--accent);
+  border-color: var(--accent);
+  position: relative;
+}
+.mdrow {
+  display: flex;
+  align-items: stretch;
+  position: relative;
+}
+.mdrow .st {
+  width: 4px;
+  flex: none;
+}
+.mdrow .add-comment {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  align-self: flex-start;
+  margin: 8px 6px 0 40px;
+  opacity: 0;
+  padding: 0;
+  border: none;
+  background: var(--accent);
+  color: white;
+  border-radius: 4px;
+  line-height: 14px;
+  font-size: 13px;
+}
+.mdrow:hover .add-comment {
+  opacity: 1;
+}
+.mdrow .md-body {
+  flex: 1;
+  min-width: 0;
+  max-width: 880px;
+  padding: 1px 14px 1px 12px;
+  border-left: 3px solid transparent;
+}
+.mdrow.md-add .md-body {
+  background: var(--add-bg);
+  border-left-color: var(--add-hot);
+}
+/* a whole new file: marking every block green says nothing; a bar is enough */
+.mdrow.md-allnew .md-body {
+  background: transparent;
+}
+.mdrow.md-mod .md-body {
+  border-left-color: var(--accent);
+}
+.md-note {
+  font-family: var(--sans);
+  font-size: 12px;
+  color: var(--muted);
+  margin: 0 0 6px;
+}
+.mdrow.md-del .md-body {
+  background: var(--del-bg);
+  border-left-color: var(--del-hot);
+}
+.mdrow.md-del .md-doc {
+  opacity: 0.7;
+}
+.mdrow.cursor .md-body {
+  box-shadow: inset 0 0 0 1px var(--cursor);
+}
+.mdrow.sel .md-body {
+  background-image: linear-gradient(var(--cursor), var(--cursor));
+}
+.md-doc {
+  font-family: var(--sans);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.md-doc h1,
+.md-doc h2 {
+  font-size: 1.5em;
+  margin: 14px 0 6px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+}
+.md-doc h2 {
+  font-size: 1.25em;
+}
+.md-doc h3 {
+  font-size: 1.1em;
+  margin: 12px 0 4px;
+}
+.md-doc h4,
+.md-doc h5,
+.md-doc h6 {
+  font-size: 1em;
+  margin: 10px 0 4px;
+}
+.md-doc p,
+.md-doc ul,
+.md-doc ol,
+.md-doc table,
+.md-doc pre,
+.md-doc blockquote {
+  margin: 6px 0;
+}
+.md-doc blockquote {
+  border-left: 3px solid var(--border);
+  padding-left: 10px;
+  color: var(--muted);
+}
+.md-doc img {
+  max-width: 100%;
+}
+.md-doc a.off {
+  color: var(--muted);
+  cursor: default;
+}
+ins.mdx {
+  background: var(--add-hot);
+  text-decoration: none;
+  border-radius: 2px;
+}
+del.mdx {
+  background: var(--del-hot);
+  border-radius: 2px;
+  opacity: 0.85;
+}
+.md-tag {
+  display: inline-block;
+  font-family: var(--sans);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin-top: 4px;
+}
+.md-before {
+  margin: 4px 0 6px;
+  padding: 0 10px 2px;
+  border: 1px dashed var(--del-hot);
+  border-radius: 6px;
+  background: var(--del-bg);
+}
+.mdrow .md-side {
+  flex: none;
+  width: 84px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 6px 10px 0 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+.mdrow .md-lines {
+  opacity: 0;
+  font-family: var(--mono);
+}
+.mdrow:hover .md-lines,
+.mdrow.cursor .md-lines {
+  opacity: 0.8;
+}

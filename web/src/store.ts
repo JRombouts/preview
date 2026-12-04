@@ -59,6 +59,8 @@ export interface State {
   /** a thread to bring into view and highlight (Next steps' "Go to"), wherever it is shown */
   focusThread: { id: number; nonce: number; where: "diff" | "threads" } | null;
   wrap: boolean;
+  /** Markdown files shown rendered (with their changes marked) instead of as source */
+  mdRendered: boolean;
   error: string | null;
   /** Claude Code sessions that wrote this change, and their turns on the branch */
   sessions: SessionsInfo | null;
@@ -112,6 +114,7 @@ const initial: State = {
   scrollTo: null,
   focusThread: null,
   wrap: loadPref("wrap", true),
+  mdRendered: loadPref("mdRendered", false),
   error: null,
   sessions: null,
   prov: new Map(),
@@ -173,7 +176,7 @@ let events: EventSource | null = null;
 export async function openReview(id: number) {
   const token = ++loadToken;
   events?.close();
-  setState({ ...initial, ws: state.ws, sidebar: state.sidebar, sidebarWidth: state.sidebarWidth, panelWidth: state.panelWidth, panel: state.panel, wrap: state.wrap, defaultAgent: state.defaultAgent, showProv: state.showProv, provChips: state.provChips, reviewId: id });
+  setState({ ...initial, ws: state.ws, sidebar: state.sidebar, sidebarWidth: state.sidebarWidth, panelWidth: state.panelWidth, panel: state.panel, wrap: state.wrap, mdRendered: state.mdRendered, defaultAgent: state.defaultAgent, showProv: state.showProv, provChips: state.provChips, reviewId: id });
   provQueue.length = 0;
   try {
     const [{ review, revisions }, agents, templates] = await Promise.all([api.review(id), api.agents(), api.templates()]);

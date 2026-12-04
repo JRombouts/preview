@@ -7,7 +7,9 @@ import { Row, estimateRow, fileRows } from "../rows";
 import { ensureDetails, getState, markFile, markSeen, setCompare, setState, toggleReviewed, useStore, explain, MarkTarget, provAt, openAttr, noteVisibleFiles } from "../store";
 import { attrColor, attrShort, viaText } from "./Session";
 import { getTokens, onHighlight, requestHighlight } from "../highlight";
-import { nav, isLine, setCursor, gotoFile } from "../nav";
+import { nav, isLine, isMd, setCursor, gotoFile, toggleMarkdown } from "../nav";
+import { MdRowView } from "./MdView";
+import { isMarkdown } from "../mdblocks";
 import { Composer, ThreadView } from "./Thread";
 import { imageUrl } from "../api";
 import type { FileDetail, FileEntry, LineMeta } from "../types";
@@ -266,6 +268,7 @@ const FileHeader = memo(function FileHeader({ f, d, collapsed, cursor, sticky }:
           Δ since r{d.baseline}
         </button>
       )}
+      {isMarkdown(f.path) && !f.binary && <MdToggle />}
       <button
         className="mini"
         title="Ask the default agent to explain this file's changes (e)"
@@ -293,6 +296,21 @@ const FileHeader = memo(function FileHeader({ f, d, collapsed, cursor, sticky }:
   );
 });
 
+/** Rendered / source view of Markdown files (all of them; remembered). */
+function MdToggle() {
+  const on = useStore((s) => s.mdRendered);
+  return (
+    <span className="seg" onClick={(e) => e.stopPropagation()} title="Show Markdown files rendered, with their changes marked, or as source (d)">
+      <button className={`mini ${on ? "" : "on"}`} onClick={() => on && toggleMarkdown()}>
+        Source
+      </button>
+      <button className={`mini ${on ? "on" : ""}`} onClick={() => !on && toggleMarkdown()}>
+        Rendered
+      </button>
+    </span>
+  );
+}
+
 export function DiffView() {
   const files = useStore((s) => s.files);
   const details = useStore((s) => s.details);
@@ -309,6 +327,7 @@ export function DiffView() {
   const wrap = useStore((s) => s.wrap);
   const compare = useStore((s) => s.compare);
   const filesLoading = useStore((s) => s.filesLoading);
+  const mdRendered = useStore((s) => s.mdRendered);
   const [hv, bump] = useReducer((x: number) => x + 1, 0);
   useEffect(() => onHighlight(bump), []);
 
@@ -327,6 +346,7 @@ export function DiffView() {
         forced: expandedForced.has(f.path),
         threads,
         composer,
+        md: mdRendered,
       });
       fileStarts.push(rows.length);
       for (const b of fr.blocks) blockStarts.push(rows.length + b);
@@ -336,7 +356,7 @@ export function DiffView() {
     const index = new Map<string, number>();
     rows.forEach((r, i) => index.set(r.key, i));
     return { rows, blockStarts, fileStarts, index };
-  }, [files, details, blobs, threads, composer, collapsed, fullContext, expandedGaps, expandedForced, hideReviewed]);
+  }, [files, details, blobs, threads, composer, collapsed, fullContext, expandedGaps, expandedForced, hideReviewed, mdRendered]);
 
   const fileByPath = useMemo(() => new Map(files.map((f) => [f.path, f])), [files]);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -400,6 +420,17 @@ export function DiffView() {
       const targets = new Map<string, MarkTarget>();
       for (let i = a; i <= b; i++) {
         const r = nav.rows[i];
+        if (isMd(r) && r.block >= 0) {
+          const d = s.details.get(r.path);
+          const head = r.md.add.filter((n) => d?.add[n] && d.add[n].s !== "r" && !d.add[n].seen);
+          const base = r.md.del.filter((o) => d?.del[o] && d.del[o].s !== "r" && !d.del[o].seen);
+          if (!head.length && !base.length) continue;
+          let t = targets.get(r.path);
+          if (!t) targets.set(r.path, (t = { path: r.path, head: [], base: [] }));
+          t.head.push(...head);
+          t.base.push(...base);
+          continue;
+        }
         if (!isLine(r) || r.kind === "ctx") continue;
         const d = s.details.get(r.path);
         const m = r.kind === "add" ? d?.add[r.n] : d?.del[r.o];
@@ -552,6 +583,11 @@ export function DiffView() {
               );
               break;
             }
+            case "md":
+              content = details.get(r.path) ? (
+                <MdRowView r={r} d={details.get(r.path)!} cursor={isCursor} selected={!!sel && anchor !== null && it.index >= sel[0] && it.index <= sel[1]} />
+              ) : null;
+              break;
             case "thread": {
               const t = threads.find((x) => x.id === r.threadId);
               content = t ? (

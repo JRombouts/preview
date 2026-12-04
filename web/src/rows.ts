@@ -4,6 +4,7 @@
 import type { FileDetail, FileEntry, Hunk, Thread } from "./types";
 import type { ComposerTarget } from "./store";
 import { familyOf, scopeAt } from "./scope";
+import { isMarkdown, mdRows, type MdRow } from "./mdblocks";
 
 export type Row =
   | { t: "file"; key: string; path: string }
@@ -18,6 +19,8 @@ export type Row =
   /** before / after previews of an image (either side null when the file was added / deleted / not an image) */
   | { t: "image"; key: string; path: string; old: { sha: string; ext: string } | null; new: { sha: string; ext: string } | null }
   | { t: "line"; key: string; path: string; kind: "ctx" | "add" | "del"; o: number; n: number; block: number }
+  /** a rendered Markdown block: lines from..to of the new version (of the old one for a removed block) */
+  | { t: "md"; key: string; path: string; md: MdRow; block: number; side: "head" | "base"; from: number; to: number }
   | { t: "ghost"; key: string; path: string; text: string; line: number; fromRev: number; first: boolean }
   | { t: "reviewedBlock"; key: string; path: string; block: number; count: number }
   | { t: "thread"; key: string; path: string | null; threadId: number }
@@ -53,6 +56,8 @@ export interface FileRowOpts {
   forced: boolean;
   threads: Thread[];
   composer: ComposerTarget | null;
+  /** show Markdown files rendered */
+  md?: boolean;
 }
 
 export interface FileRows {
@@ -70,7 +75,7 @@ export function fileRows(
   newLines: string[] | undefined,
   o: FileRowOpts,
 ): FileRows {
-  const deps = [d, oldLines, newLines, o.context, o.fullContext, o.expandedGaps, o.hideReviewed, o.collapsed, o.forced, o.threads, o.composer, f];
+  const deps = [d, oldLines, newLines, o.context, o.fullContext, o.expandedGaps, o.hideReviewed, o.collapsed, o.forced, o.threads, o.composer, f, o.md];
   const hit = cache.get(f.path);
   if (hit && hit.deps.length === deps.length && hit.deps.every((x, i) => x === deps[i])) return hit.out;
   const out = build(f, d, oldLines, newLines, o);
@@ -142,6 +147,12 @@ function build(f: FileEntry, d: FileDetail | undefined, oldLines: string[] | und
     });
     rows.push({ t: "end", key: `${p}|end`, path: p });
     return { rows, blocks };
+  }
+
+  if (o.md && isMarkdown(p)) {
+    const md = cachedMdRows(p, OL, NL, d.hunks);
+    if (md) return buildMd(p, md, fileThreads, o, rows, blocks);
+    rows.push({ t: "note", key: `${p}|mdnote`, path: p, text: "This file can't be shown rendered block by block, so it is shown as source." });
   }
 
   // Threads anchored on specific lines.
@@ -276,6 +287,58 @@ function build(f: FileEntry, d: FileDetail | undefined, oldLines: string[] | und
   return { rows, blocks };
 }
 
+const mdCache = new Map<string, { deps: unknown[]; rows: MdRow[] | null }>();
+
+/** The block computation, again only when the file's text or diff changed (not on every thread event). */
+function cachedMdRows(p: string, oldLines: string[], newLines: string[], hunks: Hunk[]): MdRow[] | null {
+  const deps = [oldLines, newLines, hunks];
+  const hit = mdCache.get(p);
+  if (hit && hit.deps.every((x, i) => x === deps[i])) return hit.rows;
+  const rows = mdRows(oldLines, newLines, hunks);
+  mdCache.set(p, { deps, rows });
+  return rows;
+}
+
+/** A Markdown file as rendered blocks, each followed by the threads on its lines. */
+function buildMd(p: string, md: MdRow[], fileThreads: Thread[], o: FileRowOpts, rows: Row[], blocks: number[]): FileRows {
+  const placed = new Set<number>();
+  const comp = o.composer && o.composer.path === p && o.composer.lineEnd ? o.composer : null;
+  let compPlaced = false;
+  md.forEach((m, i) => {
+    const gone = m.kind === "del";
+    const src = gone ? m.old! : m.neu!;
+    const changed = m.kind !== "ctx";
+    if (changed) blocks.push(rows.length);
+    rows.push({ t: "md", key: `${p}|m|${gone ? "o" : "n"}${src.from}`, path: p, md: m, block: changed ? i : -1, side: gone ? "base" : "head", from: src.from, to: src.to });
+    // threads on this block's lines, or on the lines of the old block it replaces
+    const at = (side: "head" | "base" | null | undefined, line: number) =>
+      side === "base" ? !!m.old && m.kind !== "ctx" && line >= m.old.from && line <= m.old.to : !!m.neu && line >= m.neu.from && line <= m.neu.to;
+    for (const t of fileThreads) {
+      if (!t.anchor || placed.has(t.id) || !at(t.anchor.side, t.anchor.line)) continue;
+      placed.add(t.id);
+      rows.push({ t: "thread", key: `${p}|thread|${t.id}`, path: p, threadId: t.id });
+    }
+    if (comp && !compPlaced && at(comp.side, comp.lineEnd!)) {
+      compPlaced = true;
+      rows.push({ t: "composer", key: `${p}|composer`, path: p });
+    }
+  });
+  // threads on old lines that are unchanged now: at the end of the file
+  for (const t of fileThreads) if (t.anchor && !placed.has(t.id)) rows.push({ t: "thread", key: `${p}|thread|${t.id}`, path: p, threadId: t.id });
+  if (comp && !compPlaced) rows.push({ t: "composer", key: `${p}|composer`, path: p });
+  rows.push({ t: "end", key: `${p}|end`, path: p });
+  return { rows, blocks };
+}
+
+function estimateMd(r: Extract<Row, { t: "md" }>): number {
+  const src = r.side === "base" ? r.md.old : r.md.neu;
+  if (!src) return 28;
+  const raw = src.toks.map((t) => t.raw).join("");
+  const lines = raw.split("\n").filter((l) => l.trim());
+  const wrapped = lines.reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 110)), 0);
+  return 18 + wrapped * 22 + (src.toks.some((t) => t.type === "heading") ? 14 : 0);
+}
+
 export function estimateRow(r: Row): number {
   switch (r.t) {
     case "file":
@@ -284,6 +347,8 @@ export function estimateRow(r: Row): number {
       return r.est;
     case "image":
       return IMAGE_ROW_H;
+    case "md":
+      return estimateMd(r);
     case "thread":
       return 140;
     case "composer":
