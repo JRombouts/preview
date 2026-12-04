@@ -66,7 +66,11 @@ const TOOLS = [
           description:
             "The pull request's description (Markdown), as for set_pr_description: the overview of the change set your colleagues will read. Notes for the reviewer alone go in add_review_note (without a path), not here.",
         },
-        base: { type: "string", description: "What to compare against when the review starts. Default: the repository's default branch. For a branch stacked on another branch: that branch." },
+        base: {
+          type: "string",
+          description:
+            "What to compare against when the review starts. Default: the repository's default branch. For a branch stacked on another branch: that branch.",
+        },
         summary: { type: "string", description: "On later calls: what changed since the last revision" },
       },
       required: ["path"],
@@ -82,7 +86,10 @@ const TOOLS = [
         review_id: { type: "number" },
         title: { type: "string", description: "One line, at most 256 characters" },
         body: { type: "string", description: "GitHub-flavoured Markdown; GitHub shows each newline as a line break" },
-        replace_reviewer_edit: { type: "boolean", description: "Set only when the reviewer edited it and your text starts from their version (see get_pr_description)" },
+        replace_reviewer_edit: {
+          type: "boolean",
+          description: "Set only when the reviewer edited it and your text starts from their version (see get_pr_description)",
+        },
       },
     },
   },
@@ -116,7 +123,10 @@ const TOOLS = [
       "Post a reply in a review thread (shown to the reviewer as coming from you): what you changed (with the commit), or your answer. The thread stays open: the reviewer checks your change and resolves it, or replies.",
     inputSchema: {
       type: "object",
-      properties: { thread_id: { type: "number" }, body: { type: "string", description: "GitHub-flavoured Markdown; reference code as `path:line`; ```mermaid for diagrams" } },
+      properties: {
+        thread_id: { type: "number" },
+        body: { type: "string", description: "GitHub-flavoured Markdown; reference code as `path:line`; ```mermaid for diagrams" },
+      },
       required: ["thread_id", "body"],
     },
   },
@@ -155,7 +165,10 @@ const TOOLS = [
     name: "snapshot",
     description:
       "Record your edits as a new revision of the review, so they are shown to the reviewer as their own reviewable step. Call after finishing a batch of edits. Commit first, but do not push: the reviewer reviews your commits before anything goes to GitHub, and asks you to push when they are happy. For a pull request review this picks up the new commits on your local branch of the pull request.",
-    inputSchema: { type: "object", properties: { review_id: { type: "number" }, summary: { type: "string", description: "Short description of what you changed" } } },
+    inputSchema: {
+      type: "object",
+      properties: { review_id: { type: "number" }, summary: { type: "string", description: "Short description of what you changed" } },
+    },
   },
   {
     name: "get_review_changes",
@@ -165,7 +178,8 @@ const TOOLS = [
   },
   {
     name: "mark_review_changes_applied",
-    description: "Record that the agent edits up to and including job `through_job` have been applied (or deliberately skipped) in your checkout, so they are not offered again.",
+    description:
+      "Record that the agent edits up to and including job `through_job` have been applied (or deliberately skipped) in your checkout, so they are not offered again.",
     inputSchema: { type: "object", properties: { review_id: { type: "number" }, through_job: { type: "number" } }, required: ["through_job"] },
   },
   {
@@ -190,13 +204,24 @@ function describePr(review: {
   const header = `Review #${review.id}${review.head_branch ? ` (branch ${review.head_branch})` : ""}`;
   // a title nobody wrote is the review's generated name, not a pull request title (rows written before title_by: kept)
   const titled = !!review.title_by || review.source === "github" || (!by && !!review.description);
-  const who = by === "me" ? "edited by the reviewer" : by === "github" || review.source === "github" ? "from GitHub" : by ? `written by ${by === AGENT ? "you" : `@${by}`}` : review.description ? "written earlier" : null;
+  const who =
+    by === "me"
+      ? "edited by the reviewer"
+      : by === "github" || review.source === "github"
+        ? "from GitHub"
+        : by
+          ? `written by ${by === AGENT ? "you" : `@${by}`}`
+          : review.description
+            ? "written earlier"
+            : null;
   const when = review.description_at ? `, ${new Date(review.description_at).toISOString().slice(0, 16).replace("T", " ")} UTC` : "";
   const title = review.source === "github" || by === "github" ? review.title.replace(/^#\d+ /, "") : review.title;
   return [
     header,
     titled ? `Title: ${title}` : "Title: none written yet (write one with set_pr_description)",
-    review.description ? `Description${who ? ` (${who}${when})` : ""}, verbatim between the lines:\n-----\n${review.description}\n-----` : "No description yet.",
+    review.description
+      ? `Description${who ? ` (${who}${when})` : ""}, verbatim between the lines:\n-----\n${review.description}\n-----`
+      : "No description yet.",
   ].join("\n");
 }
 
@@ -222,7 +247,8 @@ async function call(name: string, a: Record<string, any>): Promise<string> {
       if (r.pr_url) lines.push(`It follows the pull request ${r.pr_url}.`);
       if (r.pr?.ahead) lines.push(`${r.pr.ahead} commit${r.pr.ahead > 1 ? "s are" : " is"} not on GitHub yet: don't push until the user asks.`);
       if (r.description_ignored) lines.push(`Your title and description were not used: ${r.description_ignored}`);
-      else if (!r.has_description && !r.pr_url) lines.push("There is no pull request description yet: write one with set_pr_description (an overview of the change set).");
+      else if (!r.has_description && !r.pr_url)
+        lines.push("There is no pull request description yet: write one with set_pr_description (an overview of the change set).");
       lines.push(`Use review_id ${r.id} with the other tools. Now give the user the link and wait for their review.`);
       return lines.join("\n");
     }
@@ -230,7 +256,12 @@ async function call(name: string, a: Record<string, any>): Promise<string> {
       if (a.title === undefined && a.body === undefined) return "Pass a title, a body, or both.";
       const id = await resolveReview(a.review_id, { strict: true });
       try {
-        const { review } = await api<any>("PUT", `/api/reviews/${id}/description`, { title: a.title, body: a.body, author: AGENT, force: a.replace_reviewer_edit === true });
+        const { review } = await api<any>("PUT", `/api/reviews/${id}/description`, {
+          title: a.title,
+          body: a.body,
+          author: AGENT,
+          force: a.replace_reviewer_edit === true,
+        });
         return `Saved. The reviewer sees it in preview:\n\n${describePr(review)}`;
       } catch (e) {
         if (!/: 409 /.test((e as Error).message)) throw e;
@@ -257,7 +288,9 @@ async function call(name: string, a: Record<string, any>): Promise<string> {
     }
     case "list_reviews": {
       const rs = await api<any[]>("GET", "/api/reviews");
-      return rs.map((r) => `#${r.id} ${r.title} [${r.source}] ${r.last_files} files +${r.last_added}/-${r.last_deleted} · ${r.workdir}`).join("\n") || "No reviews.";
+      return (
+        rs.map((r) => `#${r.id} ${r.title} [${r.source}] ${r.last_files} files +${r.last_added}/-${r.last_deleted} · ${r.workdir}`).join("\n") || "No reviews."
+      );
     }
     case "get_review_feedback": {
       const id = await resolveReview(a.review_id);
@@ -276,7 +309,10 @@ async function call(name: string, a: Record<string, any>): Promise<string> {
             ? `${t.path}${t.line_start ? `:${t.line_start} (outdated)` : ""}`
             : "whole change set";
       // colleagues' GitHub comments that have no reply from the reviewer on GitHub yet (open or resolved here)
-      const prefs = await api<any>("GET", `/api/reviews/${id}`).then((r) => (typeof r.review.prefs === "string" ? JSON.parse(r.review.prefs || "{}") : (r.review.prefs ?? {})), () => ({}));
+      const prefs = await api<any>("GET", `/api/reviews/${id}`).then(
+        (r) => (typeof r.review.prefs === "string" ? JSON.parse(r.review.prefs || "{}") : (r.review.prefs ?? {})),
+        () => ({}),
+      );
       const noReply = new Set<number>(prefs.ghNoReply ?? []);
       const owed = threads.filter((t) => !noReply.has(t.id) && unansweredOnGithub(t, prefs.ghLogin));
       const drafted = threads.filter((t) => t.github_draft);
@@ -295,8 +331,12 @@ async function call(name: string, a: Record<string, any>): Promise<string> {
         header +
         list
           .map((t) => {
-            const convo = t.comments.map((c: any) => `  - ${authorLabel(c.author)}${c.author.startsWith("github:") && c.url ? ` ${c.url}` : ""}: ${c.body.replace(/\n/g, "\n    ")}`).join("\n");
-            const draft = t.github_draft ? `\n  Your draft reply for GitHub (not posted; the reviewer posts it):\n    ${t.github_draft.text.replace(/\n/g, "\n    ")}` : "";
+            const convo = t.comments
+              .map((c: any) => `  - ${authorLabel(c.author)}${c.author.startsWith("github:") && c.url ? ` ${c.url}` : ""}: ${c.body.replace(/\n/g, "\n    ")}`)
+              .join("\n");
+            const draft = t.github_draft
+              ? `\n  Your draft reply for GitHub (not posted; the reviewer posts it):\n    ${t.github_draft.text.replace(/\n/g, "\n    ")}`
+              : "";
             const toYou = t.comments.some((c: any) => forSession(c.author, c.body, agentIds, toGithub(c))) ? ", FOR YOU" : "";
             const state = answered(t) ? ", answered by you, waiting for the reviewer to check" : "";
             return `### Thread ${t.id} — ${where(t)} [${t.status}${t.outdated ? ", code changed since" : ""}${toYou}${state}]\n${t.excerpt ? "```\n" + t.excerpt + "\n```\n" : ""}${convo}${draft}`;
@@ -339,21 +379,29 @@ async function call(name: string, a: Record<string, any>): Promise<string> {
       const github = !!review.gh_slug; // also a local review: links its branch's PR once there is one
       const r = await api<any>("POST", `/api/reviews/${id}/refresh`, { github, cause: `@${AGENT}${a.summary ? ": " + String(a.summary).slice(0, 120) : ""}` });
       const pr = r.pr as { ahead: number; diverged: boolean; local: boolean } | null;
-      const pushed = pr ? (pr.ahead ? ` ${pr.ahead} commit${pr.ahead > 1 ? "s are" : " is"} not on GitHub yet: don't push until the reviewer asks.` : "") + (pr.diverged ? " Your branch and the pull request have diverged." : "") : "";
+      const pushed = pr
+        ? (pr.ahead ? ` ${pr.ahead} commit${pr.ahead > 1 ? "s are" : " is"} not on GitHub yet: don't push until the reviewer asks.` : "") +
+          (pr.diverged ? " Your branch and the pull request have diverged." : "")
+        : "";
       if (r.created) return `Recorded revision r${r.seq}.${pushed}`;
-      if (review.source === "github" && pr && !pr.local) return `No new commits since r${r.seq}, and the review could not find your local branch of the pull request (it looks in the repositories of the sessions linked to the review). Commit on the PR's branch, then call snapshot again.`;
-      return review.source === "github" ? `No new commits since r${r.seq}: commit your changes (don't push), then call snapshot again.${pushed}` : `No changes since r${r.seq}.${pushed}`;
+      if (review.source === "github" && pr && !pr.local)
+        return `No new commits since r${r.seq}, and the review could not find your local branch of the pull request (it looks in the repositories of the sessions linked to the review). Commit on the PR's branch, then call snapshot again.`;
+      return review.source === "github"
+        ? `No new commits since r${r.seq}: commit your changes (don't push), then call snapshot again.${pushed}`
+        : `No changes since r${r.seq}.${pushed}`;
     }
     case "get_review_changes": {
       const id = await resolveReview(a.review_id);
       const ps = await api<any[]>("GET", `/api/reviews/${id}/agent-patches`);
       if (!ps.length) return "No pending agent edits.";
-      return ps
-        .map(
-          (p) =>
-            `### Job ${p.job} — @${p.agent} (review revisions r${p.revBefore} → r${p.revAfter})\nRequest: ${p.request || "(none)"}\nFiles: ${p.files.join(", ")}\n\n\`\`\`diff\n${p.patch.length > 60000 ? p.patch.slice(0, 60000) + "\n… (truncated; fetch the rest with review_id and job)" : p.patch}\`\`\``,
-        )
-        .join("\n\n") + `\n\nApply in order (git apply --3way), then call mark_review_changes_applied with through_job=${ps[ps.length - 1].job}.`;
+      return (
+        ps
+          .map(
+            (p) =>
+              `### Job ${p.job} — @${p.agent} (review revisions r${p.revBefore} → r${p.revAfter})\nRequest: ${p.request || "(none)"}\nFiles: ${p.files.join(", ")}\n\n\`\`\`diff\n${p.patch.length > 60000 ? p.patch.slice(0, 60000) + "\n… (truncated; fetch the rest with review_id and job)" : p.patch}\`\`\``,
+          )
+          .join("\n\n") + `\n\nApply in order (git apply --3way), then call mark_review_changes_applied with through_job=${ps[ps.length - 1].job}.`
+      );
     }
     case "mark_review_changes_applied": {
       const id = await resolveReview(a.review_id);
@@ -364,7 +412,8 @@ async function call(name: string, a: Record<string, any>): Promise<string> {
       const id = await resolveReview(a.review_id);
       const [{ revisions }, files] = await Promise.all([api<any>("GET", `/api/reviews/${id}`), api<any>("GET", `/api/reviews/${id}/files`)]);
       const lines = files.files.map(
-        (f: any) => `${f.reviewed === f.total && f.total ? "✓" : f.fresh ? "★" : "·"} ${f.path}  ${f.reviewed}/${f.total} reviewed${f.fresh ? `, ${f.fresh} new since review` : ""}${f.openThreads ? `, ${f.openThreads} open threads` : ""}`,
+        (f: any) =>
+          `${f.reviewed === f.total && f.total ? "✓" : f.fresh ? "★" : "·"} ${f.path}  ${f.reviewed}/${f.total} reviewed${f.fresh ? `, ${f.fresh} new since review` : ""}${f.openThreads ? `, ${f.openThreads} open threads` : ""}`,
       );
       return `Progress: ${files.progress.reviewed}/${files.progress.total} changed lines reviewed.\nRevisions: ${revisions.map((r: any) => `r${r.seq} (${r.cause})`).join(", ")}\n\n${lines.join("\n")}`;
     }

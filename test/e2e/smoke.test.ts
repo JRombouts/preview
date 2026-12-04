@@ -16,10 +16,24 @@ import { chromium, type Browser, type Page } from "playwright-core";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "preview-e2e-"));
-const gitEnv = { ...process.env, GIT_AUTHOR_NAME: "dana", GIT_AUTHOR_EMAIL: "dana@example.com", GIT_COMMITTER_NAME: "dana", GIT_COMMITTER_EMAIL: "dana@example.com" };
+const gitEnv = {
+  ...process.env,
+  GIT_AUTHOR_NAME: "dana",
+  GIT_AUTHOR_EMAIL: "dana@example.com",
+  GIT_COMMITTER_NAME: "dana",
+  GIT_COMMITTER_EMAIL: "dana@example.com",
+};
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", env: gitEnv }).trim();
 
-const CART = ["class Cart:", "    def __init__(self):", "        self.items = []", "", "    def total(self, prices):", "        return sum(prices[s] * q for s, q in self.items)", ""];
+const CART = [
+  "class Cart:",
+  "    def __init__(self):",
+  "        self.items = []",
+  "",
+  "    def total(self, prices):",
+  "        return sum(prices[s] * q for s, q in self.items)",
+  "",
+];
 const GUIDE = ["# Checkout", "", "Customers pay the total of their cart.", "", "## Refunds", "", "Refunds go back to the card.", ""];
 
 let server: ChildProcess | null = null;
@@ -48,9 +62,18 @@ function makeRepos() {
   git(work, "checkout", "-q", "-b", "discounts");
   writeFileSync(
     path.join(work, "src/cart.py"),
-    CART.join("\n").replace("    def total(self, prices):\n        return sum(prices[s] * q for s, q in self.items)", "    def total(self, prices, discount=0.0):\n        gross = sum(prices[s] * q for s, q in self.items)\n        return round(gross * (1 - discount), 2)"),
+    CART.join("\n").replace(
+      "    def total(self, prices):\n        return sum(prices[s] * q for s, q in self.items)",
+      "    def total(self, prices, discount=0.0):\n        gross = sum(prices[s] * q for s, q in self.items)\n        return round(gross * (1 - discount), 2)",
+    ),
   );
-  writeFileSync(path.join(work, "docs/guide.md"), GUIDE.join("\n").replace("Customers pay the total of their cart.", "Customers pay the total of their cart, minus their discount code.\n\nA code takes 10% off."));
+  writeFileSync(
+    path.join(work, "docs/guide.md"),
+    GUIDE.join("\n").replace(
+      "Customers pay the total of their cart.",
+      "Customers pay the total of their cart, minus their discount code.\n\nA code takes 10% off.",
+    ),
+  );
   git(work, "commit", "-q", "-am", "Discount codes");
   git(work, "push", "-q", "origin", "discounts:refs/pull/42/head");
   headSha = git(work, "rev-parse", "HEAD");
@@ -60,7 +83,23 @@ function makeRepos() {
 /** A stand-in for `gh`: the pull request, its comments (kept in a state file, as GitHub would), and what is posted. */
 function fakeGh(): string {
   const state = path.join(tmp, "gh-state.json");
-  const colleague = { id: 501, pull_request_review_id: 401, in_reply_to_id: null, user: { login: "dana", type: "User" }, body: "I kept the discount on the gross on purpose.", path: "src/cart.py", line: 7, original_line: 7, side: "RIGHT", commit_id: headSha, original_commit_id: headSha, subject_type: "line", html_url: "https://github.com/acme/shop/pull/42#discussion_r501", created_at: "2026-12-01T10:00:00Z", updated_at: "2026-12-01T10:00:00Z" };
+  const colleague = {
+    id: 501,
+    pull_request_review_id: 401,
+    in_reply_to_id: null,
+    user: { login: "dana", type: "User" },
+    body: "I kept the discount on the gross on purpose.",
+    path: "src/cart.py",
+    line: 7,
+    original_line: 7,
+    side: "RIGHT",
+    commit_id: headSha,
+    original_commit_id: headSha,
+    subject_type: "line",
+    html_url: "https://github.com/acme/shop/pull/42#discussion_r501",
+    created_at: "2026-12-01T10:00:00Z",
+    updated_at: "2026-12-01T10:00:00Z",
+  };
   writeFileSync(state, JSON.stringify({ next: 9000, reviewComments: [colleague], issueComments: [], reviews: [] }));
   const script = path.join(tmp, "gh.mjs");
   writeFileSync(
@@ -156,7 +195,11 @@ before(async () => {
     server!.stderr!.on("data", (d) => (log += d));
     server!.on("exit", (code) => reject(new Error(`the server exited (${code}):\n${log}`)));
   });
-  const res = await fetch(`${base}/api/reviews`, { method: "POST", headers: { "content-type": "application/json", "x-review": "1" }, body: JSON.stringify({ pr: "https://github.com/acme/shop/pull/42", repoPath: work }) });
+  const res = await fetch(`${base}/api/reviews`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-review": "1" },
+    body: JSON.stringify({ pr: "https://github.com/acme/shop/pull/42", repoPath: work }),
+  });
   assert.equal(res.status, 200, await res.clone().text());
   reviewId = ((await res.json()) as { id: number }).id;
   browser = await chromium.launch(process.env.PREVIEW_E2E_BROWSER ? { executablePath: process.env.PREVIEW_E2E_BROWSER } : {});
@@ -184,60 +227,70 @@ const posts = () =>
     .map((l) => JSON.parse(l) as { args: string[]; input: string })
     .filter((c) => c.args.slice(0, 3).join(" ") === "api -X POST");
 
-test("a colleague's pull request: their comment is there; a comment with an @mention goes into the review; Markdown renders; the review is submitted", { timeout: 120_000 }, async () => {
-  const { page, errors } = await open();
+test(
+  "a colleague's pull request: their comment is there; a comment with an @mention goes into the review; Markdown renders; the review is submitted",
+  { timeout: 120_000 },
+  async () => {
+    const { page, errors } = await open();
 
-  // the files and the colleague's comment from GitHub
-  const tree = await page.locator(".tree").textContent();
-  assert.match(tree ?? "", /cart\.py/);
-  assert.match(tree ?? "", /guide\.md/);
-  await page.locator(".thread", { hasText: "on purpose" }).first().waitFor();
-  await page.locator(".topbar button", { hasText: "Review on GitHub" }).waitFor();
+    // the files and the colleague's comment from GitHub
+    const tree = await page.locator(".tree").textContent();
+    assert.match(tree ?? "", /cart\.py/);
+    assert.match(tree ?? "", /guide\.md/);
+    await page.locator(".thread", { hasText: "on purpose" }).first().waitFor();
+    await page.locator(".topbar button", { hasText: "Review on GitHub" }).waitFor();
 
-  // a comment on the first change, mentioning the author (suggested as you type), into the review
-  await page.keyboard.press("j");
-  await page.keyboard.press("c");
-  const box = page.locator(".thread-row .composer textarea");
-  await box.waitFor();
-  await box.pressSequentially("Why round here, @da");
-  await page.locator(".mentions .mention", { hasText: "author of this PR" }).waitFor();
-  await box.press("Tab");
-  await box.pressSequentially("?");
-  assert.equal(await box.inputValue(), "Why round here, @dana ?");
-  assert.equal(await page.locator(".composer button.primary").textContent(), "Add to review");
-  await page.locator(".composer button.primary").click();
-  await page.locator(".tag.pending").first().waitFor();
-  await page.locator(".topbar button", { hasText: "Finish your review (1)" }).waitFor();
-  assert.equal(posts().length, 0, "nothing goes to GitHub before the review is submitted");
+    // a comment on the first change, mentioning the author (suggested as you type), into the review
+    await page.keyboard.press("j");
+    await page.keyboard.press("c");
+    const box = page.locator(".thread-row .composer textarea");
+    await box.waitFor();
+    await box.pressSequentially("Why round here, @da");
+    await page.locator(".mentions .mention", { hasText: "author of this PR" }).waitFor();
+    await box.press("Tab");
+    await box.pressSequentially("?");
+    assert.equal(await box.inputValue(), "Why round here, @dana ?");
+    assert.equal(await page.locator(".composer button.primary").textContent(), "Add to review");
+    await page.locator(".composer button.primary").click();
+    await page.locator(".tag.pending").first().waitFor();
+    await page.locator(".topbar button", { hasText: "Finish your review (1)" }).waitFor();
+    assert.equal(posts().length, 0, "nothing goes to GitHub before the review is submitted");
 
-  // the guide, rendered, with the change marked
-  await page.locator(".tree *", { hasText: /^guide\.md$/ }).last().click();
-  await page.keyboard.press("Escape");
-  await page.keyboard.press("d");
-  await page.locator(".mdrow.md-mod").first().waitFor();
-  assert.match((await page.locator(".mdrow.md-mod").first().textContent()) ?? "", /discount code/);
-  await page.keyboard.press("d");
-  await page.locator(".line").first().waitFor();
+    // the guide, rendered, with the change marked
+    await page
+      .locator(".tree *", { hasText: /^guide\.md$/ })
+      .last()
+      .click();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("d");
+    await page.locator(".mdrow.md-mod").first().waitFor();
+    assert.match((await page.locator(".mdrow.md-mod").first().textContent()) ?? "", /discount code/);
+    await page.keyboard.press("d");
+    await page.locator(".line").first().waitFor();
 
-  // the review: what will be posted, then approve
-  await page.locator(".topbar button", { hasText: "Finish your review" }).click();
-  await page.locator(".gh-item").first().waitFor();
-  assert.equal(await page.locator(".gh-item").count(), 1);
-  assert.match((await page.locator(".gh-item .tag").textContent()) ?? "", /on the line/);
-  await page.locator(".gh-summary").fill("Looks good.");
-  await page.locator(".gh-events label", { hasText: "Approve" }).locator("input").check();
-  await page.locator(".gh-review button.primary", { hasText: "Submit review" }).click();
-  await page.locator(".gh-review a[href*='pullrequestreview']").waitFor();
-  const [review] = posts();
-  assert.equal(review.args[3], "repos/acme/shop/pulls/42/reviews");
-  const sent = JSON.parse(review.input);
-  assert.equal(sent.event, "APPROVE");
-  assert.equal(sent.body, "Looks good.");
-  assert.deepEqual(sent.comments.map((c: { body: string }) => c.body), ["Why round here, @dana ?"]);
-  await page.locator(".gh-review button", { hasText: "Done" }).click();
-  await page.locator(".topbar button", { hasText: "Review on GitHub" }).waitFor();
-  assert.equal(await page.locator(".tag.pending").count(), 0);
+    // the review: what will be posted, then approve
+    await page.locator(".topbar button", { hasText: "Finish your review" }).click();
+    await page.locator(".gh-item").first().waitFor();
+    assert.equal(await page.locator(".gh-item").count(), 1);
+    assert.match((await page.locator(".gh-item .tag").textContent()) ?? "", /on the line/);
+    await page.locator(".gh-summary").fill("Looks good.");
+    await page.locator(".gh-events label", { hasText: "Approve" }).locator("input").check();
+    await page.locator(".gh-review button.primary", { hasText: "Submit review" }).click();
+    await page.locator(".gh-review a[href*='pullrequestreview']").waitFor();
+    const [review] = posts();
+    assert.equal(review.args[3], "repos/acme/shop/pulls/42/reviews");
+    const sent = JSON.parse(review.input);
+    assert.equal(sent.event, "APPROVE");
+    assert.equal(sent.body, "Looks good.");
+    assert.deepEqual(
+      sent.comments.map((c: { body: string }) => c.body),
+      ["Why round here, @dana ?"],
+    );
+    await page.locator(".gh-review button", { hasText: "Done" }).click();
+    await page.locator(".topbar button", { hasText: "Review on GitHub" }).waitFor();
+    assert.equal(await page.locator(".tag.pending").count(), 0);
 
-  assert.deepEqual(errors, [], "no errors in the page");
-  await page.close();
-});
+    assert.deepEqual(errors, [], "no errors in the page");
+    await page.close();
+  },
+);

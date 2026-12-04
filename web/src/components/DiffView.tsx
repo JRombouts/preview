@@ -92,7 +92,8 @@ function ImagePreview({ r, d }: { r: Extract<Row, { t: "image" }>; d: FileDetail
   const same = !!r.old && !!r.new && r.old.sha === r.new.sha;
   const sides: { side: { sha: string; ext: string }; label: string; kind: string }[] = [];
   if (r.old && !same) sides.push({ side: r.old, label: `${d.oldLabel}${!r.new ? (d.newBlob ? " (no longer an image)" : " (deleted)") : ""}`, kind: "del" });
-  if (r.new) sides.push({ side: r.new, label: `${d.newLabel}${same ? " (unchanged)" : !r.old ? (d.oldBlob ? "" : " (added)") : ""}`, kind: same ? "ctx" : "add" });
+  if (r.new)
+    sides.push({ side: r.new, label: `${d.newLabel}${same ? " (unchanged)" : !r.old ? (d.oldBlob ? "" : " (added)") : ""}`, kind: same ? "ctx" : "add" });
   return (
     <div className="img-preview">
       {sides.map((x) => (
@@ -153,7 +154,16 @@ const LineRow = memo(function LineRow({ row, d, text, toks, cursor, selected }: 
   const chips = useStore((s) => s.provChips);
   const chip = chips !== "off" && pv && attr && provAt(ranges, row.n - 1)?.[0] !== pv[0];
   const dim = !!focus && row.kind !== "ctx" && pv?.[0] !== focus;
-  const cls = ["line", row.kind, m?.s === "r" ? "is-r" : m?.s === "n" ? "is-n" : "", m?.ws ? "is-ws" : "", m?.mv ? "is-mv" : "", cursor ? "cursor" : "", selected ? "sel" : "", dim ? "pdim" : ""]
+  const cls = [
+    "line",
+    row.kind,
+    m?.s === "r" ? "is-r" : m?.s === "n" ? "is-n" : "",
+    m?.ws ? "is-ws" : "",
+    m?.mv ? "is-mv" : "",
+    cursor ? "cursor" : "",
+    selected ? "sel" : "",
+    dim ? "pdim" : "",
+  ]
     .filter(Boolean)
     .join(" ");
   return (
@@ -168,7 +178,12 @@ const LineRow = memo(function LineRow({ row, d, text, toks, cursor, selected }: 
         onClick={(e) => {
           e.stopPropagation();
           setState({
-            composer: { path: row.path, side: row.kind === "del" ? "base" : "head", lineStart: row.kind === "del" ? row.o : row.n, lineEnd: row.kind === "del" ? row.o : row.n },
+            composer: {
+              path: row.path,
+              side: row.kind === "del" ? "base" : "head",
+              lineStart: row.kind === "del" ? row.o : row.n,
+              lineEnd: row.kind === "del" ? row.o : row.n,
+            },
           });
         }}
       >
@@ -191,7 +206,11 @@ const LineRow = memo(function LineRow({ row, d, text, toks, cursor, selected }: 
           {row.kind === "add" ? "↤" : "↦"} moved{m.mv[2] ? " ⇥" : ""}
         </span>
       )}
-      {m?.ws && <span className="badge ws" title="Whitespace-only change">␣</span>}
+      {m?.ws && (
+        <span className="badge ws" title="Whitespace-only change">
+          ␣
+        </span>
+      )}
       {chip && (
         <span
           className={`badge prov ${chips}`}
@@ -222,7 +241,19 @@ function Progress({ f }: { f: FileEntry }) {
   );
 }
 
-const FileHeader = memo(function FileHeader({ f, d, collapsed, cursor, sticky }: { f: FileEntry; d?: FileDetail; collapsed: boolean; cursor: boolean; sticky?: boolean }) {
+const FileHeader = memo(function FileHeader({
+  f,
+  d,
+  collapsed,
+  cursor,
+  sticky,
+}: {
+  f: FileEntry;
+  d?: FileDetail;
+  collapsed: boolean;
+  cursor: boolean;
+  sticky?: boolean;
+}) {
   const compare = useStore((s) => s.compare);
   const agent = useStore((s) => s.defaultAgent);
   const rev = useStore((s) => s.rev);
@@ -249,11 +280,20 @@ const FileHeader = memo(function FileHeader({ f, d, collapsed, cursor, sticky }:
         )}
       </span>
       <span className="counts">
-        <span className="plus">+{compare !== null ? (f.interAdded ?? 0) : f.added}</span> <span className="minus">−{compare !== null ? (f.interDeleted ?? 0) : f.deleted}</span>
+        <span className="plus">+{compare !== null ? (f.interAdded ?? 0) : f.added}</span>{" "}
+        <span className="minus">−{compare !== null ? (f.interDeleted ?? 0) : f.deleted}</span>
       </span>
       {f.generated && <span className="tag">generated</span>}
-      {f.wsOnly > 0 && <span className="tag" title="lines that only changed whitespace">{f.wsOnly} ws</span>}
-      {f.moved > 0 && <span className="tag mv" title="lines moved from/to elsewhere">{f.moved} moved</span>}
+      {f.wsOnly > 0 && (
+        <span className="tag" title="lines that only changed whitespace">
+          {f.wsOnly} ws
+        </span>
+      )}
+      {f.moved > 0 && (
+        <span className="tag mv" title="lines moved from/to elsewhere">
+          {f.moved} moved
+        </span>
+      )}
       {f.openThreads > 0 && <span className="tag">💬 {f.openThreads}</span>}
       <span className="spacer" />
       {d?.baseline && d.baseline < rev && compare === null && (
@@ -493,7 +533,13 @@ export function DiffView() {
   if (!files.length && !(compare !== null && dropped.length)) {
     return (
       <div className="diff empty-state">
-        {filesLoading ? <div className="spinner big" /> : compare !== null ? <p>No differences between these revisions.</p> : <p>No changes between base and head.</p>}
+        {filesLoading ? (
+          <div className="spinner big" />
+        ) : compare !== null ? (
+          <p>No differences between these revisions.</p>
+        ) : (
+          <p>No changes between base and head.</p>
+        )}
       </div>
     );
   }
@@ -536,7 +582,12 @@ export function DiffView() {
               content = details.get(r.path) ? <ImagePreview r={r} d={details.get(r.path)!} /> : null;
               break;
             case "note":
-              content = <div className={`note ${isCursor ? "cursor" : ""} ${r.action ? "clickable" : ""}`}>{r.text}{r.action === "expand" && <span className="muted"> — click or Enter to show</span>}</div>;
+              content = (
+                <div className={`note ${isCursor ? "cursor" : ""} ${r.action ? "clickable" : ""}`}>
+                  {r.text}
+                  {r.action === "expand" && <span className="muted"> — click or Enter to show</span>}
+                </div>
+              );
               break;
             case "gap": {
               const blob = r.scope ? details.get(r.path)?.newBlob : null;
@@ -552,11 +603,18 @@ export function DiffView() {
               break;
             }
             case "reviewedBlock":
-              content = <div className={`gap reviewed ${isCursor ? "cursor" : ""}`}>✓ {r.count} reviewed line{r.count === 1 ? "" : "s"} hidden</div>;
+              content = (
+                <div className={`gap reviewed ${isCursor ? "cursor" : ""}`}>
+                  ✓ {r.count} reviewed line{r.count === 1 ? "" : "s"} hidden
+                </div>
+              );
               break;
             case "ghost":
               content = (
-                <div className={`line ghost ${isCursor ? "cursor" : ""}`} title={`You reviewed this line at r${r.fromRev}; it has since been removed or rewritten`}>
+                <div
+                  className={`line ghost ${isCursor ? "cursor" : ""}`}
+                  title={`You reviewed this line at r${r.fromRev}; it has since been removed or rewritten`}
+                >
                   <span className="st st-ghost" />
                   <span className="ln">{r.first ? `r${r.fromRev}` : ""}</span>
                   <span className="ln" />
@@ -659,4 +717,3 @@ function SelectionBar() {
     </div>
   );
 }
-

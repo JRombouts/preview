@@ -13,7 +13,12 @@ export function tokensHtml(toks: Token[]): string {
   try {
     return purify(marked.parser(toks as never, { async: false }) as string);
   } catch {
-    return purify(`<pre>${toks.map((t) => t.raw).join("").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!)}</pre>`);
+    return purify(
+      `<pre>${toks
+        .map((t) => t.raw)
+        .join("")
+        .replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!)}</pre>`,
+    );
   }
 }
 
@@ -55,7 +60,9 @@ interface Removal {
 export function wordDiffHtml(oldHtml: string, newHtml: string): string | null {
   const oldRoot = parse(oldHtml);
   const newRoot = parse(newHtml);
-  const oldText = textNodes(oldRoot).map((n) => n.data).join("");
+  const oldText = textNodes(oldRoot)
+    .map((n) => n.data)
+    .join("");
   const nodes = textNodes(newRoot);
   const newText = nodes.map((n) => n.data).join("");
   const a = oldText.match(TOKEN) ?? [];

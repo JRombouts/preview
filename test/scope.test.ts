@@ -191,7 +191,16 @@ RUNNING_TEXT
 const entry = (path: string): FileEntry => ({ path, total: 1, reviewed: 0 }) as unknown as FileEntry;
 const detail = (path: string, hunks: FileDetail["hunks"]): FileDetail =>
   ({ path, oldPath: path, status: "M", oldBlob: "a", newBlob: "b", hunks, add: {}, del: {}, ghosts: [], compare: null }) as unknown as FileDetail;
-const opts = { context: 3, fullContext: false, expandedGaps: new Set<string>(), hideReviewed: false, collapsed: false, forced: false, threads: [], composer: null };
+const opts = {
+  context: 3,
+  fullContext: false,
+  expandedGaps: new Set<string>(),
+  hideReviewed: false,
+  collapsed: false,
+  forced: false,
+  threads: [],
+  composer: null,
+};
 const gaps = (rows: Row[], lines: string[]) =>
   rows.filter((r): r is Extract<Row, { t: "gap" }> => r.t === "gap").map((g) => [g.from, g.to, (g.scope ?? []).map((l) => lines[l - 1].trim())]);
 

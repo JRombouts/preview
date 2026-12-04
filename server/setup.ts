@@ -118,7 +118,9 @@ function claudeCode(o: SetupOptions, node: string, hookCommand: string) {
   else {
     if (exists) run(claude, ["mcp", "remove", "--scope", "user", "preview"]);
     const r = run(claude, ["mcp", "add", "--scope", "user", ...env, "preview", "--", node, BIN, "mcp"]);
-    r.code === 0 ? ok(`MCP server: ${exists ? "updated" : "added"} (user scope: every project)`) : warn(`MCP server: \`claude mcp add\` failed: ${r.out.trim()}`);
+    r.code === 0
+      ? ok(`MCP server: ${exists ? "updated" : "added"} (user scope: every project)`)
+      : warn(`MCP server: \`claude mcp add\` failed: ${r.out.trim()}`);
   }
   const dir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude");
   hookStep("prompt hook", path.join(dir, "settings.json"), o.uninstall ? null : hookCommand, o.dry);

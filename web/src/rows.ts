@@ -9,9 +9,16 @@ import { isMarkdown, mdRows, type MdRow } from "./mdblocks";
 export type Row =
   | { t: "file"; key: string; path: string }
   | { t: "placeholder"; key: string; path: string; est: number }
-  | { t: "note"; key: string; path: string; text: string; action?: "expand" | "load"; }
+  | { t: "note"; key: string; path: string; text: string; action?: "expand" | "load" }
   | {
-      t: "gap"; key: string; path: string; gapId: string; count: number; from: number; to: number; oldFrom: number;
+      t: "gap";
+      key: string;
+      path: string;
+      gapId: string;
+      count: number;
+      from: number;
+      to: number;
+      oldFrom: number;
       /** enclosing class / function / section of the code below the gap (new-side line numbers, outermost first) */
       scope?: number[];
     }
@@ -68,13 +75,7 @@ export interface FileRows {
 
 const cache = new Map<string, { deps: unknown[]; out: FileRows }>();
 
-export function fileRows(
-  f: FileEntry,
-  d: FileDetail | undefined,
-  oldLines: string[] | undefined,
-  newLines: string[] | undefined,
-  o: FileRowOpts,
-): FileRows {
+export function fileRows(f: FileEntry, d: FileDetail | undefined, oldLines: string[] | undefined, newLines: string[] | undefined, o: FileRowOpts): FileRows {
   const deps = [d, oldLines, newLines, o.context, o.fullContext, o.expandedGaps, o.hideReviewed, o.collapsed, o.forced, o.threads, o.composer, f, o.md];
   const hit = cache.get(f.path);
   if (hit && hit.deps.length === deps.length && hit.deps.every((x, i) => x === deps[i])) return hit.out;
@@ -143,7 +144,13 @@ function build(f: FileEntry, d: FileDetail | undefined, oldLines: string[] | und
       t: "note",
       key: `${p}|note`,
       path: p,
-      text: d.compare ? `No changes between ${d.oldLabel} and ${d.newLabel}` : f.wsOnly ? "Only whitespace changes (hidden)" : f.status === "R" ? "Renamed without changes" : "No content changes",
+      text: d.compare
+        ? `No changes between ${d.oldLabel} and ${d.newLabel}`
+        : f.wsOnly
+          ? "Only whitespace changes (hidden)"
+          : f.status === "R"
+            ? "Renamed without changes"
+            : "No content changes",
     });
     rows.push({ t: "end", key: `${p}|end`, path: p });
     return { rows, blocks };
@@ -164,7 +171,8 @@ function build(f: FileEntry, d: FileDetail | undefined, oldLines: string[] | und
     if (!a) threadsAt.set(k, (a = []));
     a.push(t);
   }
-  const composerKey = o.composer && o.composer.path === p && o.composer.lineEnd ? (o.composer.side === "base" ? `d|${o.composer.lineEnd}` : `n|${o.composer.lineEnd}`) : null;
+  const composerKey =
+    o.composer && o.composer.path === p && o.composer.lineEnd ? (o.composer.side === "base" ? `d|${o.composer.lineEnd}` : `n|${o.composer.lineEnd}`) : null;
   const ghostsAfter = new Map<number, FileDetail["ghosts"]>();
   for (const g of d.ghosts) {
     let a = ghostsAfter.get(g.after);
@@ -309,7 +317,16 @@ function buildMd(p: string, md: MdRow[], fileThreads: Thread[], o: FileRowOpts, 
     const src = gone ? m.old! : m.neu!;
     const changed = m.kind !== "ctx";
     if (changed) blocks.push(rows.length);
-    rows.push({ t: "md", key: `${p}|m|${gone ? "o" : "n"}${src.from}`, path: p, md: m, block: changed ? i : -1, side: gone ? "base" : "head", from: src.from, to: src.to });
+    rows.push({
+      t: "md",
+      key: `${p}|m|${gone ? "o" : "n"}${src.from}`,
+      path: p,
+      md: m,
+      block: changed ? i : -1,
+      side: gone ? "base" : "head",
+      from: src.from,
+      to: src.to,
+    });
     // threads on this block's lines, or on the lines of the old block it replaces
     const at = (side: "head" | "base" | null | undefined, line: number) =>
       side === "base" ? !!m.old && m.kind !== "ctx" && line >= m.old.from && line <= m.old.to : !!m.neu && line >= m.neu.from && line <= m.neu.to;

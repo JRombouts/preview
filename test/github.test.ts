@@ -33,7 +33,11 @@ after(async () => {
 });
 
 function sh(cwd: string, ...args: string[]) {
-  return execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
+  return execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" },
+  });
 }
 
 const lines = (n: number) => Array.from({ length: n }, (_, i) => `const v${i + 1} = ${i + 1};`).join("\n") + "\n";
@@ -41,7 +45,21 @@ const user = (login: string, type = "User") => ({ login, type });
 const T = (min: number) => new Date(Date.UTC(2026, 10, 26, 12, min)).toISOString();
 
 function rc(o: Partial<import("../server/ghcomments.ts").GhReviewComment> & { id: number; path: string }, head: string) {
-  return { in_reply_to_id: null, user: user("teammate"), body: "b", line: null, original_line: null, side: "RIGHT", commit_id: head, original_commit_id: head, subject_type: "line", html_url: `https://github.com/o/r/pull/1#discussion_r${o.id}`, created_at: T(o.id % 50), updated_at: T(o.id % 50), ...o } as import("../server/ghcomments.ts").GhReviewComment;
+  return {
+    in_reply_to_id: null,
+    user: user("teammate"),
+    body: "b",
+    line: null,
+    original_line: null,
+    side: "RIGHT",
+    commit_id: head,
+    original_commit_id: head,
+    subject_type: "line",
+    html_url: `https://github.com/o/r/pull/1#discussion_r${o.id}`,
+    created_at: T(o.id % 50),
+    updated_at: T(o.id % 50),
+    ...o,
+  } as import("../server/ghcomments.ts").GhReviewComment;
 }
 
 test("GitHub comments: threads on their lines, replies joined, bots' inline comments in and the rest of theirs skipped, idempotent, edits and resolved state follow GitHub; nothing reaches the session or starts an agent", async () => {
@@ -90,7 +108,14 @@ test("GitHub comments: threads on their lines, replies joined, bots' inline comm
   const t11 = byBody("why 50?");
   assert.equal(t11.path, "src/a.ts");
   assert.equal(t11.line_start, 5);
-  assert.deepEqual(t11.comments.map((c) => [c.author, c.body.slice(0, 12)]), [["github:teammate", "why 50? @cla"], ["github:teammate", "same in b.ts"]], "the reply joins its thread");
+  assert.deepEqual(
+    t11.comments.map((c) => [c.author, c.body.slice(0, 12)]),
+    [
+      ["github:teammate", "why 50? @cla"],
+      ["github:teammate", "same in b.ts"],
+    ],
+    "the reply joins its thread",
+  );
   assert.match(t11.comments[0].url!, /discussion_r11$/);
   assert.equal(byBody("range").line_start, 2);
   assert.equal(byBody("range").line_end, 4);
@@ -169,7 +194,11 @@ process.stdout.write(JSON.stringify({ id: n, html_url: "https://github.com/o/r/p
     { mode: 0o755 },
   );
   process.env.PREVIEW_GH = fake;
-  const calls = () => readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  const calls = () =>
+    readFileSync(log, "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
 
   const data: import("../server/ghcomments.ts").GhComments = {
     reviewComments: [rc({ id: 41, path: "src/a.ts", line: 5, body: "kw args?" }, head)],
@@ -204,9 +233,17 @@ process.stdout.write(JSON.stringify({ id: n, html_url: "https://github.com/o/r/p
   assert.equal(R.getThread(inline.id).status, "resolved");
 
   // the next sync sees my replies on GitHub: nothing is imported twice
-  const mine = (id: number, body: string) => rc({ id, path: "src/a.ts", line: 5, in_reply_to_id: 41, user: user("JRombouts"), body, updated_at: "2026-11-27T10:00:00Z" }, head);
+  const mine = (id: number, body: string) =>
+    rc({ id, path: "src/a.ts", line: 5, in_reply_to_id: 41, user: user("JRombouts"), body, updated_at: "2026-11-27T10:00:00Z" }, head);
   data.reviewComments.push(mine(Number(/#c(\d+)$/.exec(c1.url!)![1]), c1.body));
-  data.issueComments.push({ id: Number(/#c(\d+)$/.exec(c2.url!)![1]), user: user("JRombouts"), body: c2.body, html_url: c2.url!, created_at: T(2), updated_at: "2026-11-27T10:00:00Z" });
+  data.issueComments.push({
+    id: Number(/#c(\d+)$/.exec(c2.url!)![1]),
+    user: user("JRombouts"),
+    body: c2.body,
+    html_url: c2.url!,
+    created_at: T(2),
+    updated_at: "2026-11-27T10:00:00Z",
+  });
   assert.deepEqual(await G.importGithubComments(review, data), { added: 0, updated: 0 });
   delete process.env.PREVIEW_GH;
 });
@@ -242,11 +279,22 @@ process.stdout.write(JSON.stringify({ id: n, html_url: "https://github.com/o/r/p
   process.env.PREVIEW_GH = fake;
   // the posts (anything else running in the background may call gh too)
   const calls = () =>
-    ((readFileSync(log, { encoding: "utf8", flag: "a+" }).trim() || null)?.split("\n").map((l) => JSON.parse(l)) ?? []).filter((c: { args: string[] }) => c.args.slice(0, 3).join(" ") === "api -X POST");
+    ((readFileSync(log, { encoding: "utf8", flag: "a+" }).trim() || null)?.split("\n").map((l) => JSON.parse(l)) ?? []).filter(
+      (c: { args: string[] }) => c.args.slice(0, 3).join(" ") === "api -X POST",
+    );
 
   await G.importGithubComments(review, {
     reviewComments: [rc({ id: 51, path: "src/a.ts", line: 5, body: "why 50?", html_url: "https://github.com/o/r/pull/8#discussion_r51" }, head)],
-    issueComments: [{ id: 52, user: user("teammate"), body: "Where was the sync bug?", html_url: "https://github.com/o/r/pull/8#issuecomment-52", created_at: T(1), updated_at: T(1) }],
+    issueComments: [
+      {
+        id: 52,
+        user: user("teammate"),
+        body: "Where was the sync bug?",
+        html_url: "https://github.com/o/r/pull/8#issuecomment-52",
+        created_at: T(1),
+        updated_at: T(1),
+      },
+    ],
     reviews: [],
     resolved: {},
   });
@@ -258,12 +306,26 @@ process.stdout.write(JSON.stringify({ id: n, html_url: "https://github.com/o/r/p
 
   // the session proposes, by thread or by the GitHub comment's URL / id; nothing goes to GitHub
   const app = (await import("../server/app.ts")).createApp();
-  const put = (b: object) => app.request("/api/github-drafts", { method: "PUT", headers: { host: "localhost:4317", "content-type": "application/json", "x-review": "1" }, body: JSON.stringify(b) });
-  const r1 = await put({ review_id: review.id, github_comment: "https://github.com/o/r/pull/8#discussion_r51", body: "  It was 5 frames off.\nFixed in abc123.  \n", author: "session" });
+  const put = (b: object) =>
+    app.request("/api/github-drafts", {
+      method: "PUT",
+      headers: { host: "localhost:4317", "content-type": "application/json", "x-review": "1" },
+      body: JSON.stringify(b),
+    });
+  const r1 = await put({
+    review_id: review.id,
+    github_comment: "https://github.com/o/r/pull/8#discussion_r51",
+    body: "  It was 5 frames off.\nFixed in abc123.  \n",
+    author: "session",
+  });
   assert.equal(r1.status, 200);
   assert.deepEqual(await r1.json(), { thread_id: inline.id, text: "It was 5 frames off.\nFixed in abc123.", inline: true });
   const r2 = await put({ review_id: review.id, github_comment: "52", body: "In the frame counter.", author: "session" });
-  assert.equal(((await r2.json()) as { text: string }).text, "> Where was the sync bug?\n\nIn the frame counter.", "a conversation reply shows the quote it will start with");
+  assert.equal(
+    ((await r2.json()) as { text: string }).text,
+    "> Where was the sync bug?\n\nIn the frame counter.",
+    "a conversation reply shows the quote it will start with",
+  );
   assert.equal((await put({ review_id: review.id, github_comment: "#discussion_r999", body: "x" })).status, 404);
   assert.equal((await put({ thread_id: inline.id, body: "@claude look" })).status, 400, "an agent mention is refused when drafting, not when posting");
   assert.equal((await put({ thread_id: inline.id, body: "x", author: "me" })).status, 400);
@@ -293,7 +355,10 @@ process.stdout.write(JSON.stringify({ id: n, html_url: "https://github.com/o/r/p
   assert.equal(c1.body, now1);
   assert.equal(c2.body, d2.text);
   threads = await R.threadsFor(review, null);
-  assert.ok(threads.every((t) => !t.github_draft), "a posted draft is gone");
+  assert.ok(
+    threads.every((t) => !t.github_draft),
+    "a posted draft is gone",
+  );
   await assert.rejects(G.postGithubDraft(review, inline.id, now1), /no draft to post/);
 
   // an edited draft is posted verbatim and replaces the draft; discarding drops it

@@ -16,7 +16,19 @@ import { gh, prView, remoteForSlug } from "./github.ts";
 import { gitFor, splitLines } from "./git.ts";
 import { computeChangeSet, type FileChange } from "./changeset.ts";
 import { hunkNewFrom, hunkOldFrom, mapNewToOld } from "./diff.ts";
-import { HttpError, addComment, createThread, getThread, hasPr, prStatus, revision, threadsFor, type CommentRow, type ReviewRow, type ThreadRow } from "./reviews.ts";
+import {
+  HttpError,
+  addComment,
+  createThread,
+  getThread,
+  hasPr,
+  prStatus,
+  revision,
+  threadsFor,
+  type CommentRow,
+  type ReviewRow,
+  type ThreadRow,
+} from "./reviews.ts";
 import { checkReply, doImport, fetchGithubComments, locked, remember, replyTarget } from "./ghcomments.ts";
 import { githubReviewMode } from "./handoff.ts";
 import { reviewPrefs, setReviewPrefs } from "./authoring.ts";
@@ -167,18 +179,28 @@ async function planItems(review: ReviewRow, prHead: string | null): Promise<{ it
   for (const row of rows) {
     const t = getThread(row.thread_id);
     const at = anchors.get(t.id);
-    const where = t.path ? `${at?.anchor?.path ?? t.path}${t.line_end ? `:${at?.anchor?.lineStart ?? t.line_start}${(at?.anchor?.line ?? t.line_end) !== (at?.anchor?.lineStart ?? t.line_start) ? "-" + (at?.anchor?.line ?? t.line_end) : ""}` : ""}` : "change set";
+    const where = t.path
+      ? `${at?.anchor?.path ?? t.path}${t.line_end ? `:${at?.anchor?.lineStart ?? t.line_start}${(at?.anchor?.line ?? t.line_end) !== (at?.anchor?.lineStart ?? t.line_start) ? "-" + (at?.anchor?.line ?? t.line_end) : ""}` : ""}`
+      : "change set";
     const base = { comment_id: row.comment_id, thread_id: t.id, error: row.error, note: null as string | null };
     row.body = row.body.trim(); // as posted (GitHub keeps no surrounding blank lines either)
     const rootKind = roots.get(t.id);
     if (rootKind) {
       // after the first one of this thread, posted with it
-      items.push(rootKind === "conversation" ? { ...base, kind: "conversation", where: "conversation", text: row.body } : { ...base, kind: "reply", where: `reply on ${where}`, text: row.body });
+      items.push(
+        rootKind === "conversation"
+          ? { ...base, kind: "conversation", where: "conversation", text: row.body }
+          : { ...base, kind: "reply", where: `reply on ${where}`, text: row.body },
+      );
       continue;
     }
     if (q1("select 1 as x from github_comments where thread_id = ? limit 1", t.id)) {
       const target = replyTarget(review, t.id);
-      items.push(target.inline ? { ...base, kind: "reply", where: `reply on ${where}`, text: row.body } : { ...base, kind: "conversation", where: "conversation", text: target.quote + row.body });
+      items.push(
+        target.inline
+          ? { ...base, kind: "reply", where: `reply on ${where}`, text: row.body }
+          : { ...base, kind: "conversation", where: "conversation", text: target.quote + row.body },
+      );
       continue;
     }
     let item: PlanItem;
@@ -300,7 +322,10 @@ export function ghError(e: unknown): string {
   const m = (e as Error).message ?? String(e);
   let msg = (/gh: ([^\n]+)/.exec(m)?.[1] ?? m.split("\n").pop() ?? m).trim();
   try {
-    const res = JSON.parse((e as { stdout?: string }).stdout ?? "") as { message?: string; errors?: (string | { message?: string; field?: string; code?: string })[] };
+    const res = JSON.parse((e as { stdout?: string }).stdout ?? "") as {
+      message?: string;
+      errors?: (string | { message?: string; field?: string; code?: string })[];
+    };
     const why = (res.errors ?? []).map((x) => (typeof x === "string" ? x : (x.message ?? [x.field, x.code].filter(Boolean).join(" ")))).filter(Boolean);
     if (res.message || why.length) msg = [res.message, ...why].filter(Boolean).join(": ");
   } catch {
@@ -320,14 +345,19 @@ const seen = (i: SeenItem) => JSON.stringify([i.comment_id, i.kind, i.text, i.pa
  * they saw (each comment, where it goes and its exact text) against the PR head `prHead`: if anything would go out
  * differently (a comment added, removed or edited since, or new commits on the PR), nothing is posted.
  */
-export function submitGithubReview(review: ReviewRow, input: { event: ReviewEvent; body: string; prHead: string | null; expected: SeenItem[] }): Promise<SubmitResult> {
+export function submitGithubReview(
+  review: ReviewRow,
+  input: { event: ReviewEvent; body: string; prHead: string | null; expected: SeenItem[] },
+): Promise<SubmitResult> {
   if (!REVIEW_EVENTS.includes(input.event)) throw new HttpError(400, "event: COMMENT, APPROVE or REQUEST_CHANGES");
   const body = (input.body ?? "").trim();
   if (body.length > MAX_BODY) throw new HttpError(400, `The summary is ${body.length} characters; GitHub takes ${MAX_BODY} at most.`);
   if (body) checkReply(body);
   if (!hasPr(review)) throw new HttpError(400, "This review has no pull request on GitHub.");
   return locked(review.id, async () => {
-    const pending = q<{ comment_id: number }>("select comment_id from github_pending where review_id = ? and state = 'pending'", review.id).map((r) => r.comment_id);
+    const pending = q<{ comment_id: number }>("select comment_id from github_pending where review_id = ? and state = 'pending'", review.id).map(
+      (r) => r.comment_id,
+    );
     const want = [...new Set(input.expected.map((i) => Number(i.comment_id)))].sort((a, b) => a - b);
     if (pending.sort((a, b) => a - b).join(",") !== want.join(","))
       throw new HttpError(409, "Your pending comments have changed since you looked: check the list again, then submit.");
@@ -337,7 +367,10 @@ export function submitGithubReview(review: ReviewRow, input: { event: ReviewEven
     // the PR as it is now: its head is what the comments go on
     const info = await prView({ slug, number: n });
     if (info.headRefOid !== input.prHead)
-      throw new HttpError(409, "The pull request has new commits since you looked: sync (g p) and look at them, check where your comments go now, then submit.");
+      throw new HttpError(
+        409,
+        "The pull request has new commits since you looked: sync (g p) and look at them, check where your comments go now, then submit.",
+      );
     if (review.source === "github") {
       const git = gitFor(review.repo_path);
       const remote = (await remoteForSlug(git, slug)) ?? `https://github.com/${slug}.git`;
@@ -356,7 +389,13 @@ export function submitGithubReview(review: ReviewRow, input: { event: ReviewEven
         commit_id: info.headRefOid,
         event: input.event,
         ...(body ? { body } : {}),
-        comments: lines.map((i) => ({ path: i.path, body: i.text, line: i.line, side: i.side, ...(i.start_line ? { start_line: i.start_line, start_side: i.side } : {}) })),
+        comments: lines.map((i) => ({
+          path: i.path,
+          body: i.text,
+          line: i.line,
+          side: i.side,
+          ...(i.start_line ? { start_line: i.start_line, start_side: i.side } : {}),
+        })),
       };
       try {
         ghReview = JSON.parse(await gh(["api", "-X", "POST", `repos/${slug}/pulls/${n}/reviews`, "--input", "-"], JSON.stringify(payload)));
@@ -418,9 +457,14 @@ async function postItem(review: ReviewRow, i: PlanItem, commitId: string) {
     const target = mapped ? replyTarget(review, i.thread_id) : null;
     if (!target?.inline) throw new HttpError(409, "The comment this replies to has not come back from GitHub yet: submit again in a moment.");
     [path, payload, kind] = [target.path, { body: i.text }, "review_comment"];
-  } else if (i.kind === "file") [path, payload, kind] = [`${base}/pulls/${n}/comments`, { body: i.text, commit_id: commitId, path: i.path, subject_type: "file" }, "review_comment"];
+  } else if (i.kind === "file")
+    [path, payload, kind] = [`${base}/pulls/${n}/comments`, { body: i.text, commit_id: commitId, path: i.path, subject_type: "file" }, "review_comment"];
   else [path, payload, kind] = [`${base}/issues/${n}/comments`, { body: i.text }, "issue_comment"];
-  const res = JSON.parse(await gh(["api", "-X", "POST", path, "--input", "-"], JSON.stringify(payload))) as { id: number; html_url: string; updated_at: string };
+  const res = JSON.parse(await gh(["api", "-X", "POST", path, "--input", "-"], JSON.stringify(payload))) as {
+    id: number;
+    html_url: string;
+    updated_at: string;
+  };
   tx(() => {
     exec("update comments set url = ? where id = ?", res.html_url, i.comment_id);
     remember(review.id, kind, res.id, i.thread_id, i.comment_id, res.updated_at, null);

@@ -24,7 +24,9 @@ export function GithubReviewButton() {
     <button
       className={`mini ${pending ? "primary" : ""}`}
       onClick={() => setState({ ghReview: true })}
-      title={pending ? `${pending} comment${pending > 1 ? "s" : ""} pending in your review: submit them to GitHub` : "Your review of this pull request on GitHub"}
+      title={
+        pending ? `${pending} comment${pending > 1 ? "s" : ""} pending in your review: submit them to GitHub` : "Your review of this pull request on GitHub"
+      }
     >
       {pending ? `Finish your review (${pending})` : "Review on GitHub"} ▸
     </button>
@@ -57,7 +59,9 @@ export function GithubReviewDialog() {
   const [reload, setReload] = useState(0);
 
   // the plan follows the pending comments (added, removed, edited)
-  const pendingKey = threads.flatMap((t) => t.comments.filter((c) => c.gh_pending).map((c) => `${c.id}:${c.gh_pending}:${c.body.length}:${c.gh_error ?? ""}`)).join(",");
+  const pendingKey = threads
+    .flatMap((t) => t.comments.filter((c) => c.gh_pending).map((c) => `${c.id}:${c.gh_pending}:${c.body.length}:${c.gh_error ?? ""}`))
+    .join(",");
   useEffect(() => {
     if (!open || !reviewId) return;
     let live = true;
@@ -209,7 +213,11 @@ export function GithubReviewDialog() {
                           {i.where}
                         </a>
                         <span className="spacer" />
-                        <button className="mini ghost" title="Take it out of the review (it stays here)" onClick={() => void setCommentPending(i.comment_id, false)}>
+                        <button
+                          className="mini ghost"
+                          title="Take it out of the review (it stays here)"
+                          onClick={() => void setCommentPending(i.comment_id, false)}
+                        >
                           Remove
                         </button>
                       </div>
@@ -247,7 +255,11 @@ export function GithubReviewDialog() {
                   {EVENTS.map((x) => {
                     const off = own && x.id !== "COMMENT";
                     return (
-                      <label key={x.id} className={off ? "muted" : ""} title={off ? "GitHub doesn't let you approve or request changes on your own pull request" : x.hint}>
+                      <label
+                        key={x.id}
+                        className={off ? "muted" : ""}
+                        title={off ? "GitHub doesn't let you approve or request changes on your own pull request" : x.hint}
+                      >
                         <input
                           type="radio"
                           name="gh-event"

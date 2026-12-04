@@ -81,9 +81,22 @@ export function githubDraftOf(body: string): { before: string; draft: string; af
   const i = lines.findIndex((l) => DRAFT_START.test(l));
   if (i < 0) return null;
   const j = lines.findIndex((l, k) => k > i && DRAFT_END.test(l));
-  const draft = lines.slice(i + 1, j < 0 ? undefined : j).join("\n").trim();
+  const draft = lines
+    .slice(i + 1, j < 0 ? undefined : j)
+    .join("\n")
+    .trim();
   if (!draft) return null;
-  return { before: lines.slice(0, i).join("\n").trim(), draft, after: j < 0 ? "" : lines.slice(j + 1).join("\n").trim() };
+  return {
+    before: lines.slice(0, i).join("\n").trim(),
+    draft,
+    after:
+      j < 0
+        ? ""
+        : lines
+            .slice(j + 1)
+            .join("\n")
+            .trim(),
+  };
 }
 
 /**
@@ -96,7 +109,10 @@ export function githubTextGuess(body: string): string {
   for (let i = 0; i < lines.length; i++) {
     if (/^\s*(```|~~~)/.test(lines[i])) fence = !fence;
     if (!fence && /^\s*([-*_])(\s*\1){2,}\s*$/.test(lines[i]) && (i === 0 || !lines[i - 1].trim())) {
-      const rest = lines.slice(i + 1).join("\n").trim();
+      const rest = lines
+        .slice(i + 1)
+        .join("\n")
+        .trim();
       if (rest) return rest;
     }
   }
@@ -170,7 +186,12 @@ export function sessionAnsweredLast(t: ThreadLike, agentIds: string[]): boolean 
   return lastSession > lastItem;
 }
 
-export function classifyThread(t: ThreadLike, agentIds: string[], delivered: number, ghLogin?: string | null): { state: ThreadState; items: number[]; undelivered: number[] } {
+export function classifyThread(
+  t: ThreadLike,
+  agentIds: string[],
+  delivered: number,
+  ghLogin?: string | null,
+): { state: ThreadState; items: number[]; undelivered: number[] } {
   const items = t.comments.filter((c) => forSession(c.author, c.body, agentIds, toGithub(c))).map((c) => c.id);
   const undelivered = items.filter((id) => id > delivered);
   const res = (state: ThreadState) => ({ state, items, undelivered });

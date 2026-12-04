@@ -39,7 +39,13 @@ export function setReviewPrefs(review: ReviewRow, patch: ReviewPrefs) {
 
 export function setSessionState(review: ReviewRow, sid: string, state: "pinned" | "hidden" | null) {
   if (!SESSION_ID_RE.test(sid)) throw new HttpError(400, "bad session id");
-  if (state) exec("insert into review_sessions (review_id, session_id, state) values (?, ?, ?) on conflict (review_id, session_id) do update set state = excluded.state", review.id, sid, state);
+  if (state)
+    exec(
+      "insert into review_sessions (review_id, session_id, state) values (?, ?, ?) on conflict (review_id, session_id) do update set state = excluded.state",
+      review.id,
+      sid,
+      state,
+    );
   else exec("delete from review_sessions where review_id = ? and session_id = ?", review.id, sid);
   invalidateReviewSessions(review.id);
 }
@@ -146,7 +152,12 @@ export async function turnDetail(review: ReviewRow, sid: string, idx: number) {
   const l = rs.linked.find((x) => x.index.sid === sid);
   const t = l?.index.turns.find((x) => x.idx === idx);
   if (!l || !t) throw new HttpError(404, "turn not found in the sessions linked to this review");
-  return { ...turnDTO(l.index, t, l.repo?.top ?? null, rs.branch, true), texts: t.texts, bashCommands: t.bash, edits: t.edits.map((e) => ({ file: e.file, tool: e.tool, ts: e.ts, lines: e.added.length })) };
+  return {
+    ...turnDTO(l.index, t, l.repo?.top ?? null, rs.branch, true),
+    texts: t.texts,
+    bashCommands: t.bash,
+    edits: t.edits.map((e) => ({ file: e.file, tool: e.tool, ts: e.ts, lines: e.added.length })),
+  };
 }
 
 export async function provenanceFor(review: ReviewRow, seq: number | null, paths: string[]) {
@@ -207,7 +218,9 @@ export async function authorBrief(review: ReviewRow, thread: ThreadRow, seq: num
   const anchors = all.filter((x) => anchorKeys.has(turnKey(x.s.sid, x.t.idx)));
   // anchor turns may be on another branch of the same session (stacked branches): include them too
   for (const l of rs.linked)
-    for (const t of l.index.turns) if (anchorKeys.has(turnKey(l.index.sid, t.idx)) && !anchors.some((a) => a.s === l.index && a.t === t)) anchors.push({ s: l.index, t, top: l.repo?.top ?? null });
+    for (const t of l.index.turns)
+      if (anchorKeys.has(turnKey(l.index.sid, t.idx)) && !anchors.some((a) => a.s === l.index && a.t === t))
+        anchors.push({ s: l.index, t, top: l.repo?.top ?? null });
 
   const lines: string[] = [];
   const main = anchors[anchors.length - 1]?.s ?? [...rs.linked].sort((a, b) => (b.index.lastTs ?? 0) - (a.index.lastTs ?? 0))[0].index;
@@ -218,12 +231,20 @@ export async function authorBrief(review: ReviewRow, thread: ThreadRow, seq: num
   );
   if (all.length) {
     lines.push("", `### What the developer asked for on this branch (oldest first${all.length > 40 ? `, last 40 of ${all.length}` : ""})`);
-    for (const x of all.slice(-40)) lines.push(`- T${x.t.idx} (${new Date(x.t.start).toISOString().slice(0, 16).replace("T", " ")}): ${shorten(x.t.prompt.replace(/\s+/g, " "), 300)}`);
+    for (const x of all.slice(-40))
+      lines.push(`- T${x.t.idx} (${new Date(x.t.start).toISOString().slice(0, 16).replace("T", " ")}): ${shorten(x.t.prompt.replace(/\s+/g, " "), 300)}`);
   }
   if (anchors.length) {
     lines.push("", "### The turn(s) that wrote the code in this thread");
     for (const x of anchors.slice(-3)) {
-      lines.push("", `**T${x.t.idx} — the developer's request:**`, shorten(x.t.prompt, 2500), "", "**What the agent reported when it finished:**", shorten(finalText(x.t) || "(no text)", 3500));
+      lines.push(
+        "",
+        `**T${x.t.idx} — the developer's request:**`,
+        shorten(x.t.prompt, 2500),
+        "",
+        "**What the agent reported when it finished:**",
+        shorten(finalText(x.t) || "(no text)", 3500),
+      );
     }
   }
   const dirs = [...new Set(rs.linked.map((l) => path.dirname(l.index.file)))];
@@ -237,7 +258,12 @@ export async function authorBrief(review: ReviewRow, thread: ThreadRow, seq: num
   // Fork only when the session's *current* context is about this change (its latest turn is on the branch).
   const last = main.turns[main.turns.length - 1];
   const current = !!last && (!rs.branch || last.branches.includes(rs.branch));
-  const fork = prefs.author === "digest" ? null : prefs.author === "fork" || current ? { sid: main.sid, title: sessionTitle(main), cwd: rs.linked.find((l) => l.index === main)?.repo?.top ?? main.launchCwd } : null;
+  const fork =
+    prefs.author === "digest"
+      ? null
+      : prefs.author === "fork" || current
+        ? { sid: main.sid, title: sessionTitle(main), cwd: rs.linked.find((l) => l.index === main)?.repo?.top ?? main.launchCwd }
+        : null;
   const label = fork ? `forked session «${fork.title}»` : `context from session «${sessionTitle(main)}»`;
   return { text, fork, transcriptDirs: dirs, label };
 }

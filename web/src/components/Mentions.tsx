@@ -57,11 +57,21 @@ export function useMentions(o: {
   const list = useMemo<Item[]>(() => {
     if (q === null) return [];
     const s = q.toLowerCase();
-    const agents: Item[] = o.agents.filter((a) => a.id.toLowerCase().startsWith(s) || a.label.toLowerCase().startsWith(s)).map((agent) => ({ kind: "agent", id: agent.id, agent }));
+    const agents: Item[] = o.agents
+      .filter((a) => a.id.toLowerCase().startsWith(s) || a.label.toLowerCase().startsWith(s))
+      .map((agent) => ({ kind: "agent", id: agent.id, agent }));
     const ids = new Set(agents.map((a) => a.id.toLowerCase()));
     // (results for an earlier prefix still apply while the next ones load)
     const people: Item[] = users
-      .filter((u) => !ids.has(u.login.toLowerCase()) && (u.login.toLowerCase().startsWith(s) || (u.name ?? "").toLowerCase().split(/\s+/).some((w) => w.startsWith(s))))
+      .filter(
+        (u) =>
+          !ids.has(u.login.toLowerCase()) &&
+          (u.login.toLowerCase().startsWith(s) ||
+            (u.name ?? "")
+              .toLowerCase()
+              .split(/\s+/)
+              .some((w) => w.startsWith(s))),
+      )
       .map((user) => ({ kind: "github", id: user.login, user }));
     return [...agents, ...people];
   }, [q, o.agents, users]);

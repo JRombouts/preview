@@ -37,7 +37,14 @@ function sh(cwd: string, args: string[], date?: number) {
   return execFileSync("git", args, {
     cwd,
     encoding: "utf8",
-    env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t", ...(d ? { GIT_AUTHOR_DATE: d, GIT_COMMITTER_DATE: d } : {}) },
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: "t",
+      GIT_AUTHOR_EMAIL: "t@t",
+      GIT_COMMITTER_NAME: "t",
+      GIT_COMMITTER_EMAIL: "t@t",
+      ...(d ? { GIT_AUTHOR_DATE: d, GIT_COMMITTER_DATE: d } : {}),
+    },
   });
 }
 
@@ -61,7 +68,15 @@ class Transcript {
     appendFileSync(this.file, JSON.stringify(o) + "\n");
   }
   private base(ts: number, branch: string) {
-    return { uuid: randomUUID(), sessionId: this.sid, timestamp: new Date(ts).toISOString(), cwd: this.cwd, gitBranch: branch, entrypoint: "cli", version: "2.1.0" };
+    return {
+      uuid: randomUUID(),
+      sessionId: this.sid,
+      timestamp: new Date(ts).toISOString(),
+      cwd: this.cwd,
+      gitBranch: branch,
+      entrypoint: "cli",
+      version: "2.1.0",
+    };
   }
   turn(o: { ts: number; branch: string; prompt: string; tools?: { name: string; input: object; error?: boolean }[]; reply: string; end?: number }) {
     const promptId = randomUUID();
@@ -69,11 +84,30 @@ class Transcript {
     let t = o.ts + 1000;
     for (const tool of o.tools ?? []) {
       const id = `toolu_${++this.n}`;
-      this.put({ ...this.base(t, o.branch), type: "assistant", message: { role: "assistant", model: "claude-test", content: [{ type: "tool_use", id, name: tool.name, input: tool.input }] } });
-      this.put({ ...this.base(t + 500, o.branch), type: "user", promptId, toolUseResult: {}, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: tool.error ? "String to replace not found" : "ok", ...(tool.error ? { is_error: true } : {}) }] } });
+      this.put({
+        ...this.base(t, o.branch),
+        type: "assistant",
+        message: { role: "assistant", model: "claude-test", content: [{ type: "tool_use", id, name: tool.name, input: tool.input }] },
+      });
+      this.put({
+        ...this.base(t + 500, o.branch),
+        type: "user",
+        promptId,
+        toolUseResult: {},
+        message: {
+          role: "user",
+          content: [
+            { type: "tool_result", tool_use_id: id, content: tool.error ? "String to replace not found" : "ok", ...(tool.error ? { is_error: true } : {}) },
+          ],
+        },
+      });
       t += 1000;
     }
-    this.put({ ...this.base(t, o.branch), type: "assistant", message: { role: "assistant", model: "claude-test", content: [{ type: "text", text: o.reply }] } });
+    this.put({
+      ...this.base(t, o.branch),
+      type: "assistant",
+      message: { role: "assistant", model: "claude-test", content: [{ type: "text", text: o.reply }] },
+    });
     this.put({ ...this.base(o.end ?? t + 1000, o.branch), type: "system", subtype: "turn_duration", durationMs: (o.end ?? t + 1000) - o.ts });
   }
 }
@@ -97,7 +131,13 @@ test("setup: repository, sessions, review", async () => {
   sh(repo, ["checkout", "-q", "-b", "feature"]);
 
   session = new Transcript(repo);
-  session.turn({ ts: at(0), branch: "feature", prompt: "Add a geometry module with area and perimeter for circles", tools: [{ name: "Write", input: { file_path: `${repo}/src/geo.ts`, content: GEO_V1 } }], reply: "I've added src/geo.ts with area() and perimeter()." });
+  session.turn({
+    ts: at(0),
+    branch: "feature",
+    prompt: "Add a geometry module with area and perimeter for circles",
+    tools: [{ name: "Write", input: { file_path: `${repo}/src/geo.ts`, content: GEO_V1 } }],
+    reply: "I've added src/geo.ts with area() and perimeter().",
+  });
   session.turn({
     ts: at(10),
     branch: "feature",
@@ -109,8 +149,20 @@ test("setup: repository, sessions, review", async () => {
     reply: "Switched perimeter to Math.PI. Nothing else changed.",
   });
   // a shell edit (no Edit/Write record), committed during the turn
-  session.turn({ ts: at(20), branch: "feature", prompt: "Use computeFast for v5 and commit everything", tools: [{ name: "Bash", input: { command: "sed -i 's/compute(5)/computeFast(5)/' src/a.ts && git commit -am wip" } }], reply: "Committed." });
-  session.turn({ ts: at(30), branch: "elsewhere", prompt: "Unrelated work on another branch", tools: [{ name: "Write", input: { file_path: `${repo}/src/zzz.ts`, content: "export const unrelated = 1;\n" } }], reply: "Done." });
+  session.turn({
+    ts: at(20),
+    branch: "feature",
+    prompt: "Use computeFast for v5 and commit everything",
+    tools: [{ name: "Bash", input: { command: "sed -i 's/compute(5)/computeFast(5)/' src/a.ts && git commit -am wip" } }],
+    reply: "Committed.",
+  });
+  session.turn({
+    ts: at(30),
+    branch: "elsewhere",
+    prompt: "Unrelated work on another branch",
+    tools: [{ name: "Write", input: { file_path: `${repo}/src/zzz.ts`, content: "export const unrelated = 1;\n" } }],
+    reply: "Done.",
+  });
 
   // what the session did, in the repository
   writeFileSync(path.join(repo, "src/geo.ts"), GEO_V2);
@@ -182,7 +234,14 @@ test("revision history: a turn in the same checkout owns the revision it produce
   const review = R.getReview(reviewId);
   // a new turn edits the working tree; the snapshot taken after it is attributed to it
   const start = Date.now();
-  session.turn({ ts: start, branch: "feature", prompt: "Add a diameter helper", tools: [{ name: "Bash", input: { command: "printf ... >> src/geo.ts" } }], reply: "Added diameter().", end: start + 200 });
+  session.turn({
+    ts: start,
+    branch: "feature",
+    prompt: "Add a diameter helper",
+    tools: [{ name: "Bash", input: { command: "printf ... >> src/geo.ts" } }],
+    reply: "Added diameter().",
+    end: start + 200,
+  });
   appendFileSync(path.join(repo, "src/geo.ts"), "\nexport const diameter = (r: number) => 2 * r;\n");
   await new Promise((r) => setTimeout(r, 300));
   const snap = await R.snapshot(review, "T5: Add a diameter helper");
@@ -218,7 +277,11 @@ test("inbox: @session comments reach the main session once; agent edits become p
   R.addComment(t.id, "me", "@claude what does 3.14159 stand for?"); // a question for an agent: not for the session
   R.addComment(t.id, "claude", "It is pi. Using Math.PI would be clearer."); // a suggestion, no hand-off
   R.addComment(t.id, "me", "@claude OK, go ahead");
-  R.addComment(t.id, "claude", "Here is the change.\n\n> @session In src/geo.ts, replace `3.14159` with `Math.PI` in area().\n>\n> ```diff\n> -  return 3.14159 * r * r;\n> +  return Math.PI * r * r;\n> ```\n\nThat's all.");
+  R.addComment(
+    t.id,
+    "claude",
+    "Here is the change.\n\n> @session In src/geo.ts, replace `3.14159` with `Math.PI` in area().\n>\n> ```diff\n> -  return 3.14159 * r * r;\n> +  return Math.PI * r * r;\n> ```\n\nThat's all.",
+  );
   const t2 = await R.createThread(review, null, { path: "src/geo.ts", side: "head", lineStart: 5, lineEnd: 5 });
   R.addComment(t2.id, "me", "Please add a doc comment to perimeter()."); // plain comment: for the author, i.e. the session
   const first = await I.inbox(repo, session.sid);
@@ -272,7 +335,16 @@ test("turn boundaries: the watcher snapshots before and after a turn in the sess
   const start = Date.now();
   appendFileSync(
     session.file,
-    JSON.stringify({ uuid: randomUUID(), sessionId: session.sid, timestamp: new Date(start).toISOString(), cwd: repo, gitBranch: "feature", type: "user", promptId: randomUUID(), message: { role: "user", content: "Add a radius check to area()" } }) + "\n",
+    JSON.stringify({
+      uuid: randomUUID(),
+      sessionId: session.sid,
+      timestamp: new Date(start).toISOString(),
+      cwd: repo,
+      gitBranch: "feature",
+      type: "user",
+      promptId: randomUUID(),
+      message: { role: "user", content: "Add a radius check to area()" },
+    }) + "\n",
   );
   await new Promise((r) => setTimeout(r, 2600)); // past the sessions cache
   await watchSessions(R.getReview(reviewId));
@@ -284,9 +356,26 @@ test("turn boundaries: the watcher snapshots before and after a turn in the sess
   appendFileSync(path.join(repo, "src/geo.ts"), "export const check = (r: number) => r >= 0;\n");
   appendFileSync(
     session.file,
-    JSON.stringify({ uuid: randomUUID(), sessionId: session.sid, timestamp: new Date(Date.now()).toISOString(), cwd: repo, gitBranch: "feature", type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "Added check()." }] } }) +
+    JSON.stringify({
+      uuid: randomUUID(),
+      sessionId: session.sid,
+      timestamp: new Date(Date.now()).toISOString(),
+      cwd: repo,
+      gitBranch: "feature",
+      type: "assistant",
+      message: { role: "assistant", content: [{ type: "text", text: "Added check()." }] },
+    }) +
       "\n" +
-      JSON.stringify({ uuid: randomUUID(), sessionId: session.sid, timestamp: new Date(Date.now() + 10).toISOString(), cwd: repo, gitBranch: "feature", type: "system", subtype: "turn_duration", durationMs: 10 }) +
+      JSON.stringify({
+        uuid: randomUUID(),
+        sessionId: session.sid,
+        timestamp: new Date(Date.now() + 10).toISOString(),
+        cwd: repo,
+        gitBranch: "feature",
+        type: "system",
+        subtype: "turn_duration",
+        durationMs: 10,
+      }) +
       "\n",
   );
   await new Promise((r) => setTimeout(r, 2600));

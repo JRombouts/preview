@@ -11,7 +11,8 @@ import { revision, type ReviewRow } from "./reviews.ts";
 
 const WEIGHT_CAP = 256 * 1024;
 const BINARY_CAP = 8 * 1024;
-const BINARY = /(\.min\.js|\.map|\.(svg|png|jpe?g|gif|webp|bmp|tiff?|ico|icns|psd|pdf|zip|gz|tgz|bz2|xz|7z|tar|jar|whl|so|dylib|dll|exe|bin|o|a|pyc|npy|npz|pkl|pt|pth|onnx|h5|hdf5|ckpt|safetensors|tflite|mp3|mp4|mov|avi|mkv|wav|flac|ogg|webm|woff2?|ttf|otf|eot|sqlite|db|parquet|feather|arrow))$/i;
+const BINARY =
+  /(\.min\.js|\.map|\.(svg|png|jpe?g|gif|webp|bmp|tiff?|ico|icns|psd|pdf|zip|gz|tgz|bz2|xz|7z|tar|jar|whl|so|dylib|dll|exe|bin|o|a|pyc|npy|npz|pkl|pt|pth|onnx|h5|hdf5|ckpt|safetensors|tflite|mp3|mp4|mov|avi|mkv|wav|flac|ogg|webm|woff2?|ttf|otf|eot|sqlite|db|parquet|feather|arrow))$/i;
 
 /** How much area a file gets on the map. */
 function weightOf(path: string, bytes: number): number {
@@ -42,11 +43,26 @@ export async function listTree(dir: string, tree: string): Promise<Listing> {
   // In a partial clone with lazy fetching off, cat-file does not answer "missing" for an absent blob: it dies.
   // So first ask which objects are absent (rev-list reports them without fetching), then size the others.
   const rl = await runRaw(dir, ["rev-list", "--objects", "--missing=print", "--no-object-names", tree], { env });
-  const missing = new Set(rl.code === 0 ? rl.stdout.toString("utf8").split("\n").filter((l) => l.startsWith("?")).map((l) => l.slice(1)) : []);
+  const missing = new Set(
+    rl.code === 0
+      ? rl.stdout
+          .toString("utf8")
+          .split("\n")
+          .filter((l) => l.startsWith("?"))
+          .map((l) => l.slice(1))
+      : [],
+  );
   const present = entries.filter((e) => !missing.has(e.sha));
   let from = 0;
   for (let tries = 0; from < present.length && tries < 3; tries++) {
-    const bc = await runRaw(dir, ["cat-file", "--batch-check=%(objectsize)"], { env, input: present.slice(from).map((e) => e.sha).join("\n") + "\n" });
+    const bc = await runRaw(dir, ["cat-file", "--batch-check=%(objectsize)"], {
+      env,
+      input:
+        present
+          .slice(from)
+          .map((e) => e.sha)
+          .join("\n") + "\n",
+    });
     const lines = bc.stdout.toString("utf8").split("\n");
     lines.pop(); // after the last newline: incomplete or empty
     lines.forEach((l, i) => /^\d+$/.test(l) && sizes.set(present[from + i].path, Number(l))); // else "<sha> missing"

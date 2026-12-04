@@ -186,12 +186,7 @@ export function displayHunks(f: FileChange, ws: boolean): Hunk[] {
  * Full review state for one file of a revision.
  * `ws` selects which change lines count (whitespace-insensitive mode hides whitespace-only lines).
  */
-export async function fileReviewState(
-  ctx: StateCtx,
-  rev: RevisionRow,
-  f: FileChange,
-  opts: { ws: boolean; ghosts?: boolean },
-): Promise<FileReviewState> {
+export async function fileReviewState(ctx: StateCtx, rev: RevisionRow, f: FileChange, opts: { ws: boolean; ghosts?: boolean }): Promise<FileReviewState> {
   const hunks = displayHunks(f, opts.ws);
   const add = addedLines(hunks);
   const del = deletedLines(hunks);
@@ -260,12 +255,7 @@ export async function fileReviewState(
  * Interdiff between two revisions of a file (head_a -> head_b), keeping only hunks that touch the change
  * (lines that differ from base at either revision). This filters out upstream churn after a rebase.
  */
-export async function interdiffHunks(
-  ctx: StateCtx,
-  fa: FileChange | undefined,
-  fb: FileChange | undefined,
-  ws: boolean,
-): Promise<Hunk[]> {
+export async function interdiffHunks(ctx: StateCtx, fa: FileChange | undefined, fb: FileChange | undefined, ws: boolean): Promise<Hunk[]> {
   const oldBlob = fa?.newBlob ?? null;
   const newBlob = fb?.newBlob ?? null;
   const all = await blobHunks(ctx.git, oldBlob, newBlob, ws);

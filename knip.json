@@ -1,20 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "entry": [
-    "bin/*.js",
-    "server/cli.ts",
-    "web/index.html",
-    "web/src/highlight.worker.ts",
-    "test/*.test.ts",
-    "test/e2e/*.test.ts"
-  ],
-  "project": [
-    "bin/**/*.js",
-    "server/**/*.ts",
-    "web/src/**/*.{ts,tsx}",
-    "test/**/*.ts"
-  ],
-  "ignoreBinaries": [
-    "tailscale"
-  ]
+  "entry": ["bin/*.js", "server/cli.ts", "web/index.html", "web/src/highlight.worker.ts", "test/*.test.ts", "test/e2e/*.test.ts"],
+  "project": ["bin/**/*.js", "server/**/*.ts", "web/src/**/*.{ts,tsx}", "test/**/*.ts"],
+  "ignoreBinaries": ["tailscale"]
 }

@@ -13,8 +13,7 @@ let mermaidP: Promise<typeof import("mermaid").default> | null = null;
 let mermaidTheme: string | null = null;
 function getMermaid() {
   const dark =
-    document.documentElement.dataset.theme === "dark" ||
-    (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
+    document.documentElement.dataset.theme === "dark" || (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
   const theme = dark ? "dark" : "default";
   if (!mermaidP) mermaidP = import("mermaid").then((m) => m.default);
   return mermaidP.then((m) => {
@@ -81,7 +80,13 @@ export function MarkdownHtml({ html, className = "md", onLink }: { html: string;
           const { svg } = await mermaid.render(`mmd-${++mid}`, src);
           const div = document.createElement("div");
           div.className = "mermaid";
-          div.innerHTML = String(DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: true, html: true }, ADD_TAGS: ["foreignObject"], HTML_INTEGRATION_POINTS: { foreignobject: true } } as never));
+          div.innerHTML = String(
+            DOMPurify.sanitize(svg, {
+              USE_PROFILES: { svg: true, svgFilters: true, html: true },
+              ADD_TAGS: ["foreignObject"],
+              HTML_INTEGRATION_POINTS: { foreignobject: true },
+            } as never),
+          );
           const toggle = document.createElement("button");
           toggle.className = "mini";
           toggle.textContent = "source";

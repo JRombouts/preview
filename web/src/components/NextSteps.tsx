@@ -5,7 +5,20 @@
 import { useMemo } from "react";
 import { THREAD_STATES, classifyThread, unansweredOnGithub, type ThreadState } from "../../../server/handoff";
 import { usePendingCount } from "./GithubReview";
-import { deliveredToTarget, getState, gotoRevision, prStatusOf, refreshNow, savePref, setState, setThreadStatus, targetSession, toast, useStore, type State } from "../store";
+import {
+  deliveredToTarget,
+  getState,
+  gotoRevision,
+  prStatusOf,
+  refreshNow,
+  savePref,
+  setState,
+  setThreadStatus,
+  targetSession,
+  toast,
+  useStore,
+  type State,
+} from "../store";
 import { tildify } from "../paths";
 import { gotoThread } from "../nav";
 import { copyText } from "../clipboard";
@@ -35,7 +48,10 @@ export function useNextSteps() {
   const rev = useStore((s) => s.rev);
   const compare = useStore((s) => s.compare);
   const progress = useStore((s) => s.progress);
-  return useMemo(() => nextSteps({ threads, agents, sessions, revisions, review, rev, compare, progress }), [threads, agents, sessions, revisions, review, rev, compare, progress]);
+  return useMemo(
+    () => nextSteps({ threads, agents, sessions, revisions, review, rev, compare, progress }),
+    [threads, agents, sessions, revisions, review, rev, compare, progress],
+  );
 }
 
 function nextSteps({ threads, agents, sessions, revisions, review, rev, compare, progress }: StepsInput) {
@@ -91,12 +107,12 @@ function nextSteps({ threads, agents, sessions, revisions, review, rev, compare,
           : ghNewer
             ? "sync"
             : noPr || unpushed || dirty || merge
-            ? "push"
-            : toAnswer.length
-              ? "answer"
-              : pr?.state === "MERGED"
-                ? "merged"
-                : "done";
+              ? "push"
+              : toAnswer.length
+                ? "answer"
+                : pr?.state === "MERGED"
+                  ? "merged"
+                  : "done";
   const label =
     step === "decide"
       ? `Next: decide ${decide.length}`
@@ -109,19 +125,40 @@ function nextSteps({ threads, agents, sessions, revisions, review, rev, compare,
             : step === "sync"
               ? "Next: sync (g p)"
               : step === "push"
-              ? merge
-                ? "Next: merge GitHub's commits"
-                : noPr
-                  ? "Next: open a PR"
-                  : "Next: push"
-              : step === "answer"
-                ? `Next: answer ${toAnswer.length} on GitHub`
-                : step === "merged"
-                  ? "Merged ✓"
-                  : null;
+                ? merge
+                  ? "Next: merge GitHub's commits"
+                  : noPr
+                    ? "Next: open a PR"
+                    : "Next: push"
+                : step === "answer"
+                  ? `Next: answer ${toAnswer.length} on GitHub`
+                  : step === "merged"
+                    ? "Merged ✓"
+                    : null;
   const prompt = pushPrompt({ noPr, dirty, merge, id: review?.id ?? null });
   const noDescription = noPr && (!review?.description?.trim() || (!review?.title_by && !!review?.description_by));
-  return { by, decide, queuedItems, target, step, label, newRev, latest, unreviewed, pr, unpushed, diverged, dirty, noPr, noDescription, ghNewer, prompt, toAnswer, drafts, github: !!review?.pr_number };
+  return {
+    by,
+    decide,
+    queuedItems,
+    target,
+    step,
+    label,
+    newRev,
+    latest,
+    unreviewed,
+    pr,
+    unpushed,
+    diverged,
+    dirty,
+    noPr,
+    noDescription,
+    ghNewer,
+    prompt,
+    toAnswer,
+    drafts,
+    github: !!review?.pr_number,
+  };
 }
 
 /** The threads that need the reviewer, in Next steps' order: to decide, to check, to answer on GitHub. */
@@ -164,7 +201,11 @@ function GoTo({ list }: { list: Thread[] }) {
   const last = useStore((s) => s.focusThread?.id);
   const at = list.findIndex((t) => t.id === last);
   return (
-    <button className="mini primary" title="m / Shift+M: next / previous thread that needs you, from anywhere" onClick={() => gotoThread(list[(at + 1) % list.length])}>
+    <button
+      className="mini primary"
+      title="m / Shift+M: next / previous thread that needs you, from anywhere"
+      onClick={() => gotoThread(list[(at + 1) % list.length])}
+    >
       Go to {at >= 0 && list.length > 1 ? "next" : "first"}
     </button>
   );
@@ -229,8 +270,10 @@ export function NextSteps() {
             <GoTo list={n.decide} />
           </div>
           <div className="small muted">
-            {n.by.github.length > 0 && `${n.by.github.length} GitHub comment${n.by.github.length === 1 ? "" : "s"} without an answer (${n.by.github.map(where).join(", ")}). `}
-            {n.by.answered.length > 0 && `${n.by.answered.length} agent answer${n.by.answered.length === 1 ? "" : "s"} without a decision (${n.by.answered.map(where).join(", ")}). `}
+            {n.by.github.length > 0 &&
+              `${n.by.github.length} GitHub comment${n.by.github.length === 1 ? "" : "s"} without an answer (${n.by.github.map(where).join(", ")}). `}
+            {n.by.answered.length > 0 &&
+              `${n.by.answered.length} agent answer${n.by.answered.length === 1 ? "" : "s"} without a decision (${n.by.answered.map(where).join(", ")}). `}
             For each: send it to your session, reply (also on GitHub if you like), or resolve.
           </div>
         </div>
@@ -281,7 +324,8 @@ export function NextSteps() {
             </>
           ) : (
             <div className="small muted">
-              {n.by.delivered.length === 1 ? "1 thread waits" : `${n.by.delivered.length} threads wait`} for its answer; you resolve them once you've checked it.{" "}
+              {n.by.delivered.length === 1 ? "1 thread waits" : `${n.by.delivered.length} threads wait`} for its answer; you resolve them once you've checked
+              it.{" "}
               {n.github ? (
                 <>
                   When it has pushed, sync with <kbd>g p</kbd>.
@@ -303,7 +347,8 @@ export function NextSteps() {
             </button>
           </div>
           <div className="small muted">
-            Someone pushed {n.pr!.behind > 0 ? plural(n.pr!.behind, "commit") : "commits"} to the pull request; syncing brings them in as a new revision to review.
+            Someone pushed {n.pr!.behind > 0 ? plural(n.pr!.behind, "commit") : "commits"} to the pull request; syncing brings them in as a new revision to
+            review.
           </div>
         </div>
       )}
@@ -359,14 +404,14 @@ export function NextSteps() {
             {n.toAnswer.map(where).join(", ")}.{" "}
             {n.drafts > 0 && (
               <>
-                {n.drafts === n.toAnswer.length ? (n.drafts === 1 ? "It has" : "Each has") : `${n.drafts} of them have`} a reply drafted by your session, shown exactly as it
-                would be posted: <b>Post on GitHub</b>, edit it, or discard it.{" "}
+                {n.drafts === n.toAnswer.length ? (n.drafts === 1 ? "It has" : "Each has") : `${n.drafts} of them have`} a reply drafted by your session, shown
+                exactly as it would be posted: <b>Post on GitHub</b>, edit it, or discard it.{" "}
               </>
             )}
             {n.drafts < n.toAnswer.length && (
               <>
-                {n.drafts > 0 ? "For the others, tell" : "You resolved these here; tell"} the commenter what changed with <b>Answer on GitHub</b>, or mark it as needing no
-                reply.
+                {n.drafts > 0 ? "For the others, tell" : "You resolved these here; tell"} the commenter what changed with <b>Answer on GitHub</b>, or mark it as
+                needing no reply.
               </>
             )}
           </div>

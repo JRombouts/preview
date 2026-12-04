@@ -131,11 +131,7 @@ export function PrDescription() {
         </div>
       ) : (
         <>
-          {titled ? (
-            <div className="pr-desc-title-view">{review.title}</div>
-          ) : (
-            <div className="pr-desc-title-view muted">No title yet</div>
-          )}
+          {titled ? <div className="pr-desc-title-view">{review.title}</div> : <div className="pr-desc-title-view muted">No title yet</div>}
           {body ? (
             <div className="desc">
               <Markdown text={body} breaks />

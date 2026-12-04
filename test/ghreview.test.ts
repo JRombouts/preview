@@ -35,7 +35,11 @@ after(async () => {
 });
 
 function sh(cwd: string, ...args: string[]) {
-  return execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
+  return execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" },
+  });
 }
 
 const lines = (n: number) => Array.from({ length: n }, (_, i) => `const v${i + 1} = ${i + 1};`).join("\n") + "\n";
@@ -43,7 +47,21 @@ const user = (login: string, type = "User") => ({ login, type });
 const T = (min: number) => new Date(Date.UTC(2026, 11, 1, 12, min)).toISOString();
 type RC = import("../server/ghcomments.ts").GhReviewComment;
 const rc = (o: Partial<RC> & { id: number; path: string }, head: string): RC =>
-  ({ in_reply_to_id: null, user: user("teammate"), body: "b", line: null, original_line: null, side: "RIGHT", commit_id: head, original_commit_id: head, subject_type: "line", html_url: `https://github.com/o/r/pull/1#discussion_r${o.id}`, created_at: T(o.id % 50), updated_at: T(o.id % 50), ...o }) as RC;
+  ({
+    in_reply_to_id: null,
+    user: user("teammate"),
+    body: "b",
+    line: null,
+    original_line: null,
+    side: "RIGHT",
+    commit_id: head,
+    original_commit_id: head,
+    subject_type: "line",
+    html_url: `https://github.com/o/r/pull/1#discussion_r${o.id}`,
+    created_at: T(o.id % 50),
+    updated_at: T(o.id % 50),
+    ...o,
+  }) as RC;
 
 function repo(name: string) {
   const dir = path.join(tmp, name);
@@ -83,7 +101,9 @@ test("sync: a bot's inline comments come in, a reply imported before them joins 
   const res = await G.importGithubComments(review, {
     reviewComments: [root, reply, outdatedSame, outdatedChanged],
     issueComments: [{ id: 105, user: bot, body: "<!-- codex receipt -->", html_url: "u", created_at: T(1), updated_at: T(1) }],
-    reviews: [{ id: 106, user: bot, body: "Codex Review: here are some suggestions", state: "COMMENTED", html_url: "u#pullrequestreview-106", submitted_at: T(1) }],
+    reviews: [
+      { id: 106, user: bot, body: "Codex Review: here are some suggestions", state: "COMMENTED", html_url: "u#pullrequestreview-106", submitted_at: T(1) },
+    ],
     resolved: { 101: false },
   });
   assert.equal(res.added, 3, "the bot's three inline comments; its conversation comment and review summary stay out");
@@ -216,7 +236,12 @@ test("the GitHub review: comments wait as pending (not for the session, not for 
   const head = sh(dir, "rev-parse", "HEAD").trim();
   let review = await R.createReview({ repoPath: dir, base: "main" });
   // a colleague's PR, reviewed from a checkout of it (no fetching in this test)
-  DB.exec("update reviews set gh_slug = 'o/r', pr_number = 9, prefs = ?, pr_status = ? where id = ?", JSON.stringify({ ghLogin: "me-login" }), JSON.stringify({ state: "OPEN", prHead: head, author: "teammate" }), review.id);
+  DB.exec(
+    "update reviews set gh_slug = 'o/r', pr_number = 9, prefs = ?, pr_status = ? where id = ?",
+    JSON.stringify({ ghLogin: "me-login" }),
+    JSON.stringify({ state: "OPEN", prHead: head, author: "teammate" }),
+    review.id,
+  );
   review = R.getReview(review.id);
   const gh = fakeGithub("review", head);
   process.env.PREVIEW_GH = gh.fake;
@@ -229,19 +254,28 @@ test("the GitHub review: comments wait as pending (not for the session, not for 
 
   const app = (await import("../server/app.ts")).createApp();
   const call = (method: string, url: string, b?: object) =>
-    app.request(url, { method, headers: { host: "localhost:4317", "content-type": "application/json", "x-review": "1" }, body: b ? JSON.stringify(b) : undefined });
+    app.request(url, {
+      method,
+      headers: { host: "localhost:4317", "content-type": "application/json", "x-review": "1" },
+      body: b ? JSON.stringify(b) : undefined,
+    });
   const json = async (r: Response) => {
     const t = await r.text();
     assert.ok(r.ok, `${r.status} ${t}`);
     return JSON.parse(t);
   };
-  const thread = async (b: object) => (await json(await call("POST", `/api/reviews/${review.id}/threads`, b))) as { thread: { id: number }; comment: { id: number } };
+  const thread = async (b: object) =>
+    (await json(await call("POST", `/api/reviews/${review.id}/threads`, b))) as { thread: { id: number }; comment: { id: number } };
   const line5 = await thread({ path: "src/a.ts", side: "head", lineStart: 5, lineEnd: 5, body: "Why 50?", github_review: true });
   const line18 = await thread({ path: "src/a.ts", side: "head", lineStart: 18, lineEnd: 18, body: "Unrelated, but: rename?", github_review: true });
-  const followUp = (await json(await call("POST", `/api/threads/${line5.thread.id}/comments`, { body: "Or 49?", github_review: true }))).comment as { id: number };
+  const followUp = (await json(await call("POST", `/api/threads/${line5.thread.id}/comments`, { body: "Or 49?", github_review: true }))).comment as {
+    id: number;
+  };
   const general = await thread({ body: "Looks good overall.", github_review: true });
   const gThread = (await R.threadsFor(review, null)).find((t) => t.comments[0]?.body === "why 3?")!;
-  const toTheirs = (await json(await call("POST", `/api/threads/${gThread.id}/comments`, { body: "It is the frame count.", github_review: true }))).comment as { id: number };
+  const toTheirs = (await json(await call("POST", `/api/threads/${gThread.id}/comments`, { body: "It is the frame count.", github_review: true }))).comment as {
+    id: number;
+  };
   const note = await thread({ path: "src/b.ts", side: "head", lineStart: 1, lineEnd: 1, body: "note to self" });
   // an agent mention can't go to GitHub (it would ping an account of that name)
   assert.equal((await call("POST", `/api/reviews/${review.id}/threads`, { body: "@claude explain", github_review: true })).status, 400);
@@ -270,9 +304,14 @@ test("the GitHub review: comments wait as pending (not for the session, not for 
   assert.equal(gh.posts().length, 0, "nothing posted while pending");
 
   // what was seen must be what goes out: the same comments, texts and places, on the same PR head
-  const submit = (b: object) => call("POST", `/api/reviews/${review.id}/github-review`, { event: "APPROVE", body: "Ship it.", prHead: plan.prHead, expected: plan.items, ...b });
+  const submit = (b: object) =>
+    call("POST", `/api/reviews/${review.id}/github-review`, { event: "APPROVE", body: "Ship it.", prHead: plan.prHead, expected: plan.items, ...b });
   assert.equal((await submit({ expected: plan.items.slice(1) })).status, 409, "a comment added since");
-  assert.equal((await submit({ expected: plan.items.map((i) => (i.comment_id === general.comment.id ? { ...i, text: "Looks good overall." } : i)) })).status, 409, "edited since");
+  assert.equal(
+    (await submit({ expected: plan.items.map((i) => (i.comment_id === general.comment.id ? { ...i, text: "Looks good overall." } : i)) })).status,
+    409,
+    "edited since",
+  );
   assert.equal((await submit({ prHead: "0".repeat(40) })).status, 409, "new commits on the PR since");
   assert.equal(gh.posts().length, 0);
   // GitHub refuses the review: nothing changes here
@@ -298,7 +337,10 @@ test("the GitHub review: comments wait as pending (not for the session, not for 
   const rest = posts.slice(1).map((p) => [p.args[3], JSON.parse(p.input)]);
   const lineCommentId = gh.state().reviewComments.find((c: { body: string }) => c.body === "Why 50?").id;
   assert.deepEqual(rest, [
-    ["repos/o/r/pulls/9/comments", { body: "Line 18:\n```\nconst v18 = 18;\n```\n\nUnrelated, but: rename?", commit_id: head, path: "src/a.ts", subject_type: "file" }],
+    [
+      "repos/o/r/pulls/9/comments",
+      { body: "Line 18:\n```\nconst v18 = 18;\n```\n\nUnrelated, but: rename?", commit_id: head, path: "src/a.ts", subject_type: "file" },
+    ],
     [`repos/o/r/pulls/9/comments/${lineCommentId}/replies`, { body: "Or 49?" }],
     ["repos/o/r/issues/9/comments", { body: "Looks good overall!" }],
     ["repos/o/r/pulls/9/comments/77/replies", { body: "It is the frame count." }],
@@ -317,13 +359,33 @@ test("the GitHub review: comments wait as pending (not for the session, not for 
   const s = gh.state();
   await G.importGithubComments(review, { reviewComments: s.reviewComments, issueComments: s.issueComments, reviews: s.reviews, resolved: {} });
   threads = await R.threadsFor(review, null);
-  assert.equal(threads.reduce((n, t) => n + t.comments.length, 0), before, "nothing imported twice");
+  assert.equal(
+    threads.reduce((n, t) => n + t.comments.length, 0),
+    before,
+    "nothing imported twice",
+  );
   assert.equal(DB.q("select * from github_pending").length, 0);
 
   // a comment that went out with a review is found on GitHub even when GitHub stores its text differently (line endings)
   const odd = await thread({ path: "src/b.ts", side: "head", lineStart: 6, lineEnd: 6, body: "Two\nlines" });
-  DB.exec("insert into github_pending (comment_id, review_id, state, text, gh_review, created_at) values (?, ?, 'posted', ?, 4242, 0)", odd.comment.id, review.id, "Two\nlines");
-  const back = rc({ id: 4243, path: "src/b.ts", line: 6, user: user("me-login"), body: "Two\r\nlines\n", pull_request_review_id: 4242, html_url: "https://github.com/o/r/pull/9#discussion_r4243" }, head);
+  DB.exec(
+    "insert into github_pending (comment_id, review_id, state, text, gh_review, created_at) values (?, ?, 'posted', ?, 4242, 0)",
+    odd.comment.id,
+    review.id,
+    "Two\nlines",
+  );
+  const back = rc(
+    {
+      id: 4243,
+      path: "src/b.ts",
+      line: 6,
+      user: user("me-login"),
+      body: "Two\r\nlines\n",
+      pull_request_review_id: 4242,
+      html_url: "https://github.com/o/r/pull/9#discussion_r4243",
+    },
+    head,
+  );
   await G.importGithubComments(review, { reviewComments: [back], issueComments: [], reviews: [], resolved: {} });
   assert.equal(DB.q("select * from github_pending").length, 0);
   assert.equal((await R.threadsFor(review, null)).find((t) => t.id === odd.thread.id)!.comments[0].url, back.html_url);
@@ -348,7 +410,11 @@ test("review mode: on for a colleague's open PR, off for your own (or not known 
 test("an agent's draft for GitHub: the text after its marker; without one, what follows its divider line", () => {
   const reply = "Here it is.\n\n<!-- github-draft -->\n@teammate, one question:\n\n```mermaid\ngraph TD; A-->B\n```\n";
   assert.deepEqual(H.githubDraftOf(reply), { before: "Here it is.", draft: "@teammate, one question:\n\n```mermaid\ngraph TD; A-->B\n```", after: "" });
-  assert.deepEqual(H.githubDraftOf("x\n<!-- /github-draft -->\n<!--GitHub draft-->\nbody\n<!-- /github-draft -->\nP.S."), { before: "x\n<!-- /github-draft -->", draft: "body", after: "P.S." });
+  assert.deepEqual(H.githubDraftOf("x\n<!-- /github-draft -->\n<!--GitHub draft-->\nbody\n<!-- /github-draft -->\nP.S."), {
+    before: "x\n<!-- /github-draft -->",
+    draft: "body",
+    after: "P.S.",
+  });
   assert.equal(H.githubDraftOf("no draft here"), null);
   assert.equal(H.githubDraftOf("<!-- github-draft -->\n\n"), null, "an empty draft is none");
   const copyBelow = "I couldn't post it. Copy everything below the line.\n\n---\n\nteammate, here are the diagrams:\n\n```\n---\n```\n";
@@ -368,7 +434,12 @@ test("agents on a PR are told to write a draft for the reviewer's GitHub review,
   const agent = { id: "claude", type: "claude" } as never;
   let p = (await J.buildPrompt(review, 1, t, agent, "read" as never, { followUp: false })).prompt;
   assert.doesNotMatch(p, /github-draft/, "no PR: nothing to post to");
-  DB.exec("update reviews set gh_slug = 'o/r', pr_number = 9, prefs = ?, pr_status = ? where id = ?", JSON.stringify({ ghLogin: "me-login" }), JSON.stringify({ state: "OPEN", prHead: "x", author: "teammate" }), review.id);
+  DB.exec(
+    "update reviews set gh_slug = 'o/r', pr_number = 9, prefs = ?, pr_status = ? where id = ?",
+    JSON.stringify({ ghLogin: "me-login" }),
+    JSON.stringify({ state: "OPEN", prHead: "x", author: "teammate" }),
+    review.id,
+  );
   review = R.getReview(review.id);
   p = (await J.buildPrompt(review, 1, t, agent, "read" as never, { followUp: false })).prompt;
   assert.match(p, /never post on GitHub yourself/);
@@ -383,7 +454,12 @@ test("@mention suggestions: the PR's author, then its commenters, then GitHub's 
   writeFileSync(path.join(dir, "src/a.ts"), lines(20).replace("const v5 = 5;", "const v5 = 50;"));
   sh(dir, "commit", "-qam", "change");
   let review = await R.createReview({ repoPath: dir, base: "main" });
-  DB.exec("update reviews set gh_slug = 'o/mentions', pr_number = 4, prefs = ?, pr_status = ? where id = ?", JSON.stringify({ ghLogin: "me-login" }), JSON.stringify({ state: "OPEN", prHead: "x", author: "teammate" }), review.id);
+  DB.exec(
+    "update reviews set gh_slug = 'o/mentions', pr_number = 4, prefs = ?, pr_status = ? where id = ?",
+    JSON.stringify({ ghLogin: "me-login" }),
+    JSON.stringify({ state: "OPEN", prHead: "x", author: "teammate" }),
+    review.id,
+  );
   review = R.getReview(review.id);
   const t = await R.createThread(review, null, {});
   for (const a of ["github:carol", "github:ci[bot]", "github:me-login"]) R.addComment(t.id, a, "hi");

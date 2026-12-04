@@ -1,4 +1,18 @@
-import type { Agent, Attr, RepoMapInfo, FileDetail, FileEntry, Job, ProvRange, Review, Revision, SessionsInfo, Template, Thread, TurnDetailInfo } from "./types";
+import type {
+  Agent,
+  Attr,
+  RepoMapInfo,
+  FileDetail,
+  FileEntry,
+  Job,
+  ProvRange,
+  Review,
+  Revision,
+  SessionsInfo,
+  Template,
+  Thread,
+  TurnDetailInfo,
+} from "./types";
 import type { Plan as GithubReviewPlan, ReviewEvent, SeenItem, SubmitResult as GithubReviewResult } from "../../server/ghreview";
 import type { GhUserHit } from "../../server/ghusers";
 
@@ -32,32 +46,60 @@ export const api = {
   archiveReview: (id: number) => req("DELETE", `/api/reviews/${id}`),
   review: (id: number) => req<{ review: Review; revisions: Revision[] }>("GET", `/api/reviews/${id}`),
   refresh: (id: number, github = false) =>
-    req<{ seq: number; created: boolean; comments: { added: number; updated: number; error?: string } | null }>("POST", `/api/reviews/${id}/refresh`, { github }),
+    req<{ seq: number; created: boolean; comments: { added: number; updated: number; error?: string } | null }>("POST", `/api/reviews/${id}/refresh`, {
+      github,
+    }),
   files: (id: number, o: { rev: number; ws: boolean; compare: number | null }) =>
-    req<{ revision: Revision; files: FileEntry[]; moveBlocks: number; dropped: { path: string }[]; progress: { total: number; reviewed: number; fresh: number } }>(
-      "GET",
-      `/api/reviews/${id}/files?${qs(o)}`,
-    ),
+    req<{
+      revision: Revision;
+      files: FileEntry[];
+      moveBlocks: number;
+      dropped: { path: string }[];
+      progress: { total: number; reviewed: number; fresh: number };
+    }>("GET", `/api/reviews/${id}/files?${qs(o)}`),
   details: (id: number, o: { rev: number; ws: boolean; compare: number | null; paths: string[] }) => req<FileDetail[]>("POST", `/api/reviews/${id}/details`, o),
   marks: (
     id: number,
-    o: { rev: number; ws: boolean; marks: { path: string; side: "head" | "base"; ranges?: [number, number][]; all?: boolean; kind?: "reviewed" | "seen"; value: boolean }[] },
+    o: {
+      rev: number;
+      ws: boolean;
+      marks: { path: string; side: "head" | "base"; ranges?: [number, number][]; all?: boolean; kind?: "reviewed" | "seen"; value: boolean }[];
+    },
   ) => req<{ progress: Record<string, { total: number; reviewed: number; fresh: number; seen: number }> }>("POST", `/api/reviews/${id}/marks`, o),
   threads: (id: number, rev: number) => req<Thread[]>("GET", `/api/reviews/${id}/threads?rev=${rev}`),
   createThread: (
     id: number,
-    b: { rev: number; path?: string | null; side?: "head" | "base" | null; lineStart?: number | null; lineEnd?: number | null; body: string; mode?: string; github_review?: boolean },
+    b: {
+      rev: number;
+      path?: string | null;
+      side?: "head" | "base" | null;
+      lineStart?: number | null;
+      lineEnd?: number | null;
+      body: string;
+      mode?: string;
+      github_review?: boolean;
+    },
   ) => req<{ thread: Thread; jobs: number[] }>("POST", `/api/reviews/${id}/threads`, b),
   reply: (tid: number, body: string, mode?: string, github = false, opts: { verbatim?: boolean; replacesDraft?: string; github_review?: boolean } = {}) =>
     req<{ jobs: number[] }>("POST", `/api/threads/${tid}/comments`, { body, mode, github, ...opts }),
-  setPrDescription: (id: number, b: { title?: string; body?: string }) => req<{ review: Review }>("PUT", `/api/reviews/${id}/description`, { ...b, author: "me" }),
+  setPrDescription: (id: number, b: { title?: string; body?: string }) =>
+    req<{ review: Review }>("PUT", `/api/reviews/${id}/description`, { ...b, author: "me" }),
   postDraft: (tid: number, text: string) => req("POST", `/api/threads/${tid}/github-draft/post`, { text }),
   discardDraft: (tid: number) => req("DELETE", `/api/threads/${tid}/github-draft`),
   setThread: (tid: number, status: "open" | "resolved") => req("PATCH", `/api/threads/${tid}`, { status }),
   deleteThread: (tid: number) => req("DELETE", `/api/threads/${tid}`),
   explain: (
     id: number,
-    b: { rev: number; template: string; agent: string; path?: string | null; side?: "head" | "base" | null; lineStart?: number | null; lineEnd?: number | null; question?: string },
+    b: {
+      rev: number;
+      template: string;
+      agent: string;
+      path?: string | null;
+      side?: "head" | "base" | null;
+      lineStart?: number | null;
+      lineEnd?: number | null;
+      question?: string;
+    },
   ) => req<{ thread: Thread; jobs: number[] }>("POST", `/api/reviews/${id}/explain`, b),
   agents: () => req<Agent[]>("GET", "/api/agents"),
   templates: () => req<Template[]>("GET", "/api/templates"),
@@ -67,7 +109,12 @@ export const api = {
   setSession: (id: number, sid: string, state: "pinned" | "hidden" | null) => req("POST", `/api/reviews/${id}/sessions/${sid}`, { state }),
   setPrefs: (
     id: number,
-    prefs: { author?: string; ghNoReply?: { thread: number; on: boolean }; ghReviewMode?: boolean | null; ghReviewDraft?: { body: string; event: ReviewEvent } },
+    prefs: {
+      author?: string;
+      ghNoReply?: { thread: number; on: boolean };
+      ghReviewMode?: boolean | null;
+      ghReviewDraft?: { body: string; event: ReviewEvent };
+    },
   ) => req("POST", `/api/reviews/${id}/prefs`, prefs),
   githubReview: (id: number) => req<GithubReviewPlan>("GET", `/api/reviews/${id}/github-review`),
   githubUsers: (id: number, q: string) => req<{ users: GhUserHit[] }>("GET", `/api/reviews/${id}/github-users?q=${encodeURIComponent(q)}`),

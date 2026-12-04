@@ -59,7 +59,8 @@ function buildTree(files: FileEntry[], closed: Set<string>): Node[] {
       out.push({ kind: "dir", name, path: node.path, depth, ...stats(node) });
       if (!closed.has(node.path)) walk(node, depth + 1);
     }
-    for (const f of d.files) out.push({ kind: "file", name: f.path.split("/").pop()!, path: f.path, depth, file: f, total: f.total, reviewed: f.reviewed, fresh: f.fresh });
+    for (const f of d.files)
+      out.push({ kind: "file", name: f.path.split("/").pop()!, path: f.path, depth, file: f, total: f.total, reviewed: f.reviewed, fresh: f.fresh });
   };
   walk(root, 0);
   return out;
@@ -92,7 +93,13 @@ export function FileTree() {
   return (
     <aside className="sidebar" style={{ width: width }}>
       <div className="side-head">
-        <input className="filter" placeholder="Filter files…" value={filter} onChange={(e) => setFilter(e.target.value)} onKeyDown={(e) => e.key === "Escape" && (e.currentTarget.blur(), setFilter(""))} />
+        <input
+          className="filter"
+          placeholder="Filter files…"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          onKeyDown={(e) => e.key === "Escape" && (e.currentTarget.blur(), setFilter(""))}
+        />
         <label className="small muted" title="Hide files you have fully reviewed">
           <input type="checkbox" checked={onlyTodo} onChange={(e) => setOnlyTodo(e.target.checked)} /> to-do
         </label>
@@ -150,4 +157,3 @@ function Ring({ pct, done }: { pct: number; done: boolean }) {
     </svg>
   );
 }
-

@@ -216,8 +216,7 @@ export class Git {
         copyFileSync(realIdx, idx);
         const st = statSync(realIdx);
         utimesSync(idx, st.atime, st.mtime);
-      }
-      else if (head) await this.run(["read-tree", head], { env: { GIT_INDEX_FILE: idx } });
+      } else if (head) await this.run(["read-tree", head], { env: { GIT_INDEX_FILE: idx } });
       await this.run(["add", "-A", "--ignore-errors", "."], { env: { GIT_INDEX_FILE: idx }, allowFail: true });
       const tree = (await this.run(["write-tree"], { env: { GIT_INDEX_FILE: idx } })).trim();
       return { head, tree };

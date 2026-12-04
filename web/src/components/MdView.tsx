@@ -70,7 +70,12 @@ export const MdRowView = memo(function MdRowView({ r, d, cursor, selected }: { r
   }, [before, m, ctx]);
   // a change the rendered text doesn't show (a link target, an image, formatting, a diagram's source)
   const unseen = m.kind === "mod" && !/<(ins|del)\b/.test(html);
-  const squash = (b: typeof m.neu) => b?.toks.map((t) => t.raw).join("").replace(/\s+/g, " ").trim();
+  const squash = (b: typeof m.neu) =>
+    b?.toks
+      .map((t) => t.raw)
+      .join("")
+      .replace(/\s+/g, " ")
+      .trim();
   const rewrapped = unseen && squash(m.neu) === squash(m.old);
 
   const onLink = useCallback(
@@ -110,11 +115,21 @@ export const MdRowView = memo(function MdRowView({ r, d, cursor, selected }: { r
 
   // review state of the block's changed lines
   const metas = [...m.add.map((n) => d.add[n]), ...m.del.map((o) => d.del[o])].filter(Boolean);
-  const st = !metas.length ? null : metas.every((x) => x.s === "r") ? "r" : metas.some((x) => x.s === "n") ? "n" : metas.every((x) => x.s === "r" || x.seen) ? "seen" : "u";
+  const st = !metas.length
+    ? null
+    : metas.every((x) => x.s === "r")
+      ? "r"
+      : metas.some((x) => x.s === "n")
+        ? "n"
+        : metas.every((x) => x.s === "r" || x.seen)
+          ? "seen"
+          : "u";
   const stTitle = st === "r" ? "Reviewed" : st === "n" ? "New since your review" : st === "seen" ? "Seen — not marked reviewed" : "Not reviewed yet";
   const allNew = m.kind === "add" && !d.oldBlob;
   const lines = r.from === r.to ? `line ${r.from}` : `lines ${r.from}–${r.to}`;
-  const cls = ["mdrow", `md-${m.kind}`, allNew ? "md-allnew" : "", st === "r" ? "is-r" : "", cursor ? "cursor" : "", selected ? "sel" : ""].filter(Boolean).join(" ");
+  const cls = ["mdrow", `md-${m.kind}`, allNew ? "md-allnew" : "", st === "r" ? "is-r" : "", cursor ? "cursor" : "", selected ? "sel" : ""]
+    .filter(Boolean)
+    .join(" ");
   return (
     <div className={cls}>
       {st ? <span className={`st st-${st}`} title={stTitle} /> : <span className="st" />}

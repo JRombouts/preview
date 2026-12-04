@@ -28,7 +28,9 @@ export function Panel() {
             }}
           >
             {p === "overview" ? "Overview" : p === "threads" ? "Threads" : p === "session" ? "Session" : "Agents"}
-            {p === "session" && sess && sess.sessions.length > 0 && <span className={`live-dot ${live ? "busy" : ""}`} title={live ? "the authoring session is working" : "linked"} />}
+            {p === "session" && sess && sess.sessions.length > 0 && (
+              <span className={`live-dot ${live ? "busy" : ""}`} title={live ? "the authoring session is working" : "linked"} />
+            )}
           </button>
         ))}
         <span className="spacer" />
@@ -37,7 +39,9 @@ export function Panel() {
         </button>
       </div>
       {/* keyed by tab: each tab opens at its top (Next steps stays in reach after a "Go to" in the Threads tab) */}
-      <div className="panel-body" key={panel}>{panel === "overview" ? <Overview /> : panel === "threads" ? <Threads /> : panel === "session" ? <SessionPanel /> : <Activity />}</div>
+      <div className="panel-body" key={panel}>
+        {panel === "overview" ? <Overview /> : panel === "threads" ? <Threads /> : panel === "session" ? <SessionPanel /> : <Activity />}
+      </div>
     </aside>
   );
 }
@@ -82,14 +86,14 @@ function Overview() {
             </span>
           </div>
         ) : (
-        <div className="bigprog">
-          <div className="bar">
-            <div className="fill" style={{ width: `${pct}%` }} />
+          <div className="bigprog">
+            <div className="bar">
+              <div className="fill" style={{ width: `${pct}%` }} />
+            </div>
+            <span className="small">
+              {progress.reviewed}/{progress.total} lines reviewed ({pct}%){progress.fresh ? ` · ${progress.fresh} new since your review` : ""}
+            </span>
           </div>
-          <span className="small">
-            {progress.reviewed}/{progress.total} lines reviewed ({pct}%){progress.fresh ? ` · ${progress.fresh} new since your review` : ""}
-          </span>
-        </div>
         )}
         <div className="small muted">
           {files.length} files{moveBlocks ? ` · ${moveBlocks} moved blocks detected` : ""} · generated files excluded from progress
@@ -122,7 +126,12 @@ function Overview() {
           {templates
             .filter((t) => t.scopes.includes("changeset"))
             .map((t) => (
-              <button key={t.id} className="tpl" title={t.hint} onClick={() => void explain(t.id, agent, { path: null, side: null, lineStart: null, lineEnd: null })}>
+              <button
+                key={t.id}
+                className="tpl"
+                title={t.hint}
+                onClick={() => void explain(t.id, agent, { path: null, side: null, lineStart: null, lineEnd: null })}
+              >
                 <b>{t.label}</b>
                 <span className="muted small">{t.hint}</span>
               </button>
@@ -207,11 +216,20 @@ function Threads() {
         </button>
       </div>
       {gh.length > 0 && session && (
-        <button className="mini bulk-send" disabled={sending} title="Quote each GitHub comment you have not answered yet to your session, one hand-off per thread" onClick={() => void sendAll()}>
+        <button
+          className="mini bulk-send"
+          disabled={sending}
+          title="Quote each GitHub comment you have not answered yet to your session, one hand-off per thread"
+          onClick={() => void sendAll()}
+        >
           {sending ? "Sending…" : `Send ${gh.length} GitHub comment thread${gh.length === 1 ? "" : "s"} to your session «${session.title}»`}
         </button>
       )}
-      {list.length === 0 && <p className="muted small">No threads. Press <kbd>C</kbd> on a line to comment, <kbd>A</kbd> to ask an agent.</p>}
+      {list.length === 0 && (
+        <p className="muted small">
+          No threads. Press <kbd>C</kbd> on a line to comment, <kbd>A</kbd> to ask an agent.
+        </p>
+      )}
       {[...list].reverse().map((t) => (
         <ThreadView key={t.id} thread={t} compact where="threads" />
       ))}
@@ -229,7 +247,12 @@ function Activity() {
       <div className="agents">
         {agents.map((a) => (
           <div key={a.id} className="small">
-            <AgentChip id={a.id} agents={agents} /> {a.label} <span className="muted">· {a.type}{a.model ? ` · ${a.model}` : ""}{a.available ? "" : " · not available"}</span>
+            <AgentChip id={a.id} agents={agents} /> {a.label}{" "}
+            <span className="muted">
+              · {a.type}
+              {a.model ? ` · ${a.model}` : ""}
+              {a.available ? "" : " · not available"}
+            </span>
           </div>
         ))}
       </div>
@@ -244,7 +267,12 @@ function Activity() {
               <span className={`tag ${j.status}`}>{j.status}</span>
               <span className="spacer" />
               {t && (
-                <a className="small" onClick={() => (t.anchor ? gotoFile(t.anchor.path, t.anchor.line, t.anchor.side) : t.path ? gotoFile(t.path) : setState({ panel: "overview" }))}>
+                <a
+                  className="small"
+                  onClick={() =>
+                    t.anchor ? gotoFile(t.anchor.path, t.anchor.line, t.anchor.side) : t.path ? gotoFile(t.path) : setState({ panel: "overview" })
+                  }
+                >
                   {t.path ?? "change set"}
                   {t.line_start ? `:${t.line_start}` : ""}
                 </a>

@@ -71,7 +71,9 @@ added to the prompt's context. It never blocks a prompt and prints nothing when 
     return;
   }
   const { editHookFile, hookCommand } = await import("./setup.ts");
-  const file = user ? path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"), "settings.json") : path.join(path.resolve(args[pi + 1] ?? "."), ".claude", "settings.local.json");
+  const file = user
+    ? path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"), "settings.json")
+    : path.join(path.resolve(args[pi + 1] ?? "."), ".claude", "settings.local.json");
   const r = editHookFile(file, action === "install" ? hookCommand(port, DEFAULT_PORT) : null, dry);
   if (r === null) {
     console.error(`preview: ${file} is not valid JSON; not touching it.`);

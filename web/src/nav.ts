@@ -197,7 +197,8 @@ export function gotoThread(t: Pick<Thread, "id" | "path" | "anchor">) {
       nav.scrollToIndex(i, "center");
       focus(); // the thread then scrolls itself fully into view once it is on screen
     } else if (attempt < 25) setTimeout(() => go(attempt + 1), 80);
-    else if (t.anchor) gotoFile(t.anchor.path, t.anchor.line, t.anchor.side); // not shown (e.g. to-do mode): its line
+    else if (t.anchor)
+      gotoFile(t.anchor.path, t.anchor.line, t.anchor.side); // not shown (e.g. to-do mode): its line
     else gotoFile(path);
   };
   go();
@@ -285,7 +286,13 @@ export function actionTarget(): { mark: MarkTarget | null; comment: ComposerTarg
     while (b + 1 < nav.rows.length) {
       const x = nav.rows[b + 1];
       if (isLine(x) && x.block === r0.block && x.path === r0.path) b++;
-      else if ((x.t === "thread" || x.t === "composer") && nav.rows[b + 2] && isLine(nav.rows[b + 2]) && (nav.rows[b + 2] as Extract<Row, { t: "line" }>).block === r0.block) b++;
+      else if (
+        (x.t === "thread" || x.t === "composer") &&
+        nav.rows[b + 2] &&
+        isLine(nav.rows[b + 2]) &&
+        (nav.rows[b + 2] as Extract<Row, { t: "line" }>).block === r0.block
+      )
+        b++;
       else break;
     }
   }

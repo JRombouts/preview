@@ -47,8 +47,16 @@ function rows(a: string, b: string) {
     for (let i = 0; i < k.newCount; i++) wantAdd.push((k.newCount === 0 ? k.newStart + 1 : k.newStart) + i);
     for (let i = 0; i < k.oldCount; i++) wantDel.push((k.oldCount === 0 ? k.oldStart + 1 : k.oldStart) + i);
   }
-  assert.deepEqual([...add].sort((x, y) => x - y), wantAdd.sort((x, y) => x - y), "added lines, each in one row");
-  assert.deepEqual([...del].sort((x, y) => x - y), wantDel.sort((x, y) => x - y), "deleted lines, each in one row");
+  assert.deepEqual(
+    [...add].sort((x, y) => x - y),
+    wantAdd.sort((x, y) => x - y),
+    "added lines, each in one row",
+  );
+  assert.deepEqual(
+    [...del].sort((x, y) => x - y),
+    wantDel.sort((x, y) => x - y),
+    "deleted lines, each in one row",
+  );
   return r!;
 }
 
@@ -89,7 +97,10 @@ test("an item added to a list changes the list (one changed block, not a new one
 });
 
 test("a reworded sentence: the paragraph changed; a new paragraph is new; a removed one is shown where it was", () => {
-  const b = DOC.replace("Each one is calibrated on its own.", "Each one is calibrated separately.").replace("## Steps\n\n", "## Steps\n\nFirst, mount the board.\n\n");
+  const b = DOC.replace("Each one is calibrated on its own.", "Each one is calibrated separately.").replace(
+    "## Steps\n\n",
+    "## Steps\n\nFirst, mount the board.\n\n",
+  );
   let r = rows(DOC, b);
   assert.equal(kinds(r), "ctx mod ctx ctx add ctx");
   assert.deepEqual(r[1].add, [4]);
@@ -103,14 +114,20 @@ test("a reworded sentence: the paragraph changed; a new paragraph is new; a remo
 test("changes to blank lines and link definitions are still in a row (so they can be marked reviewed)", () => {
   // a blank line removed between two blocks
   let r = rows(DOC, DOC.replace("Run the fit.\n", "\nRun the fit.\n"));
-  assert.ok(r.some((x) => x.add.length), "the added blank line has a row");
+  assert.ok(
+    r.some((x) => x.add.length),
+    "the added blank line has a row",
+  );
   // a link definition changed
   const a = DOC + "\nSee [the guide][g].\n\n[g]: https://example.com/old\n";
   const b = DOC + "\nSee [the guide][g].\n\n[g]: https://example.com/new\n";
   r = rows(a, b);
   const changed = r.filter((x) => x.kind !== "ctx");
   assert.equal(changed.length, 1);
-  assert.equal(changed[0].neu!.toks.some((t) => t.type === "def"), true);
+  assert.equal(
+    changed[0].neu!.toks.some((t) => t.type === "def"),
+    true,
+  );
 });
 
 test("an added file is all new; a deleted file is all gone; raw HTML that spans blocks stays one block", () => {
@@ -156,9 +173,33 @@ test("rendered rows: a thread on a line inside a block comes right after that bl
   const add: Record<number, unknown> = {};
   for (const k of h) for (let i = 0; i < k.newCount; i++) add[k.newStart + i] = { s: "u" };
   const f = { path: "docs/cal.md", oldPath: "docs/cal.md", status: "M", added: 1, deleted: 0, total: 1, reviewed: 0, fresh: 0, binary: false } as never;
-  const d = { path: "docs/cal.md", oldPath: "docs/cal.md", status: "M", oldBlob: "a", newBlob: "b", hunks: h, add, del: {}, ghosts: [], baseline: null, checkpoint: null, compare: null, binary: false } as never;
+  const d = {
+    path: "docs/cal.md",
+    oldPath: "docs/cal.md",
+    status: "M",
+    oldBlob: "a",
+    newBlob: "b",
+    hunks: h,
+    add,
+    del: {},
+    ghosts: [],
+    baseline: null,
+    checkpoint: null,
+    compare: null,
+    binary: false,
+  } as never;
   const thread = { id: 7, path: "docs/cal.md", anchor: { path: "docs/cal.md", side: "head", line: 4, lineStart: 3 } } as never; // inside the paragraph (lines 3-5)
-  const opts = { context: 3, fullContext: false, expandedGaps: new Set<string>(), hideReviewed: false, collapsed: false, forced: false, threads: [thread], composer: null, md: true };
+  const opts = {
+    context: 3,
+    fullContext: false,
+    expandedGaps: new Set<string>(),
+    hideReviewed: false,
+    collapsed: false,
+    forced: false,
+    threads: [thread],
+    composer: null,
+    md: true,
+  };
   const out = fileRows(f, d, lines(a), lines(b), opts);
   const kinds = out.rows.map((r) => (r.t === "md" ? `md:${r.md.kind}:${r.from}` : r.t));
   assert.deepEqual(kinds, ["file", "md:ctx:1", "md:ctx:3", "thread", "md:mod:6", "md:ctx:10", "md:ctx:12", "end"]);

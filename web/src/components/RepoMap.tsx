@@ -161,7 +161,10 @@ interface Cell extends Rect {
 function layout(root: MNode, W: number, H: number): Cell[] {
   const out: Cell[] = [];
   const place = (n: MNode, r: Rect, depth: number) => {
-    for (const c of squarify(n.children.filter((k) => k.weight > 0), r)) {
+    for (const c of squarify(
+      n.children.filter((k) => k.weight > 0),
+      r,
+    )) {
       if (c.w < 0.6 || c.h < 0.6) continue;
       const open = c.n.kind === "dir" && c.w >= 16 && c.h >= 16 && depth < 8;
       if (!open) {
@@ -181,7 +184,7 @@ function layout(root: MNode, W: number, H: number): Cell[] {
 function find(n: MNode, path: string): MNode | null {
   for (const c of n.children) {
     if (c.kind !== "dir") continue;
-    if (path === c.path || (path.startsWith(c.from + "/") || path === c.from) && c.path.startsWith(path)) return c;
+    if (path === c.path || ((path.startsWith(c.from + "/") || path === c.from) && c.path.startsWith(path))) return c;
     if (path.startsWith(c.path + "/")) return find(c, path);
   }
   return null;
@@ -242,7 +245,13 @@ export function RepoMap() {
   const filesRef = useRef(files);
   filesRef.current = files;
   const shapeKey = useMemo(
-    () => files.map((f) => `${f.added},${f.deleted},${f.interAdded ?? ""},${f.interDeleted ?? ""}${mode === "todo" ? "," + (f.generated ? 0 : f.total - f.reviewed) : ""}`).join(";"),
+    () =>
+      files
+        .map(
+          (f) =>
+            `${f.added},${f.deleted},${f.interAdded ?? ""},${f.interDeleted ?? ""}${mode === "todo" ? "," + (f.generated ? 0 : f.total - f.reviewed) : ""}`,
+        )
+        .join(";"),
     [files, mode],
   );
   const tree = useMemo(
@@ -314,11 +323,18 @@ export function RepoMap() {
             }}
           >
             <CellLayer cells={cells} max={tree.max} />
-            {cells.map(
-              (c, i) =>
-                (c.n.path === curPath && c.n.kind === "file") || i === hover?.i ? (
-                  <rect key={"o" + i} className={c.n.path === curPath && c.n.kind === "file" ? "mcur" : "mhover"} x={c.x + 0.75} y={c.y + 0.75} width={Math.max(0, c.w - 1.5)} height={Math.max(0, c.h - 1.5)} rx={1} />
-                ) : null,
+            {cells.map((c, i) =>
+              (c.n.path === curPath && c.n.kind === "file") || i === hover?.i ? (
+                <rect
+                  key={"o" + i}
+                  className={c.n.path === curPath && c.n.kind === "file" ? "mcur" : "mhover"}
+                  x={c.x + 0.75}
+                  y={c.y + 0.75}
+                  width={Math.max(0, c.w - 1.5)}
+                  height={Math.max(0, c.h - 1.5)}
+                  rx={1}
+                />
+              ) : null,
             )}
           </svg>
         )}
@@ -401,16 +417,15 @@ function MapTip({ c, file, x, y, W, mode }: { c: Cell; file?: FileEntry; x: numb
           <div>
             {n.changed ? (
               <>
-                {n.changed} changed file{n.changed === 1 ? "" : "s"} · <span className="add">+{fmt(n.added)}</span> <span className="del">−{fmt(n.deleted)}</span>
+                {n.changed} changed file{n.changed === 1 ? "" : "s"} · <span className="add">+{fmt(n.added)}</span>{" "}
+                <span className="del">−{fmt(n.deleted)}</span>
                 {mode === "todo" ? ` · ${fmt(n.heat)} to review` : ""}
               </>
             ) : (
               "no changes"
             )}
           </div>
-          <div className="muted">
-            {fmt(n.count)} files · click to zoom in
-          </div>
+          <div className="muted">{fmt(n.count)} files · click to zoom in</div>
         </>
       )}
     </div>

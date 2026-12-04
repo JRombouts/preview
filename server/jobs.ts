@@ -224,7 +224,10 @@ async function runJob(id: number, mode: AgentMode) {
     if (scratchDir) mkdirSync(scratchDir, { recursive: true });
     const newSession = agent.type === "claude-cli" && !prior ? randomUUID() : null;
     if (newSession) exec("insert or ignore into spawned_sessions (session_id, review_id, created_at) values (?, ?, ?)", newSession, review.id, now());
-    if (brief) onActivity(`↳ ${brief.fork ? "forking (read-only)" : "with context from"} the authoring session «${brief.fork?.title ?? brief.label.replace(/^context from session /, "")}»`);
+    if (brief)
+      onActivity(
+        `↳ ${brief.fork ? "forking (read-only)" : "with context from"} the authoring session «${brief.fork?.title ?? brief.label.replace(/^context from session /, "")}»`,
+      );
     const ctx = await buildPrompt(review, before.revision.seq, thread, agent, mode, { followUp: !!prior, scratchDir, brief });
     try {
       const res = await runAgent({
@@ -294,7 +297,30 @@ function fail(id: number, msg: string) {
 // ---------------------------------------------------------------------------------------------------------
 // Prompt construction
 
-const LANG_BY_EXT: Record<string, string> = { ts: "ts", tsx: "tsx", js: "js", py: "python", rs: "rust", go: "go", java: "java", rb: "ruby", c: "c", h: "c", cc: "cpp", cpp: "cpp", hpp: "cpp", cs: "csharp", kt: "kotlin", swift: "swift", sh: "bash", md: "markdown", json: "json", yaml: "yaml", yml: "yaml", sql: "sql" };
+const LANG_BY_EXT: Record<string, string> = {
+  ts: "ts",
+  tsx: "tsx",
+  js: "js",
+  py: "python",
+  rs: "rust",
+  go: "go",
+  java: "java",
+  rb: "ruby",
+  c: "c",
+  h: "c",
+  cc: "cpp",
+  cpp: "cpp",
+  hpp: "cpp",
+  cs: "csharp",
+  kt: "kotlin",
+  swift: "swift",
+  sh: "bash",
+  md: "markdown",
+  json: "json",
+  yaml: "yaml",
+  yml: "yaml",
+  sql: "sql",
+};
 
 export async function buildPrompt(
   review: ReviewRow,
@@ -337,7 +363,9 @@ export async function buildPrompt(
     const pr = prStatus(review);
     const login = reviewPrefs(review).ghLogin;
     if (review.pr_number && (pr?.author || login))
-      lines.push(`- On GitHub: ${pr?.author ? `the pull request is by @${pr.author}` : ""}${pr?.author && login ? "; " : ""}${login ? `the reviewer is @${login}` : ""}.`);
+      lines.push(
+        `- On GitHub: ${pr?.author ? `the pull request is by @${pr.author}` : ""}${pr?.author && login ? "; " : ""}${login ? `the reviewer is @${login}` : ""}.`,
+      );
     if (review.description?.trim()) lines.push("", "### Description", review.description.trim().slice(0, 4000));
     lines.push("", `### Files (${cs.files.length})`);
     for (const f of cs.files.slice(0, 300)) {
@@ -389,7 +417,7 @@ export async function buildPrompt(
   } else {
     lines.push("- This is a read-only request: investigate as needed, but do not modify any files.");
     lines.push(
-      "- You cannot change the code. The developer's own Claude Code session owns it. When the reviewer asks for a code change, or approves one you proposed (e.g. \"OK, go ahead\"), end your reply with a hand-off for that session: a block quote whose first line starts with `@session`, containing everything needed to make the change without reading this thread (the files, the exact edits — a ```diff block when small — and how to verify). The review tool delivers it automatically: never ask the reviewer to copy, paste or post it. When you merely suggest a change the reviewer has not asked for, describe it (a ```diff block when small) but do not write a hand-off.",
+      '- You cannot change the code. The developer\'s own Claude Code session owns it. When the reviewer asks for a code change, or approves one you proposed (e.g. "OK, go ahead"), end your reply with a hand-off for that session: a block quote whose first line starts with `@session`, containing everything needed to make the change without reading this thread (the files, the exact edits — a ```diff block when small — and how to verify). The review tool delivers it automatically: never ask the reviewer to copy, paste or post it. When you merely suggest a change the reviewer has not asked for, describe it (a ```diff block when small) but do not write a hand-off.',
     );
   }
   if (review.pr_number)

@@ -50,7 +50,18 @@ test("PR review: unpushed local commits become revisions; a push changes nothing
   const prFile = path.join(tmp, "pr.json");
   const setPr = (head: string) => {
     sh(bare, "update-ref", "refs/pull/7/head", head);
-    const pr = { number: 7, title: "Feature", body: "", url: "https://github.com/o/r/pull/7", baseRefName: "main", headRefName: "feature", headRefOid: head, baseRefOid: sh(bare, "rev-parse", "main"), state: "OPEN", isDraft: false };
+    const pr = {
+      number: 7,
+      title: "Feature",
+      body: "",
+      url: "https://github.com/o/r/pull/7",
+      baseRefName: "main",
+      headRefName: "feature",
+      headRefOid: head,
+      baseRefOid: sh(bare, "rev-parse", "main"),
+      state: "OPEN",
+      isDraft: false,
+    };
     writeFileSync(prFile, JSON.stringify(pr));
   };
   const A = sh(dev, "rev-parse", "HEAD");
@@ -128,7 +139,10 @@ else { process.stderr.write("not available in tests: gh " + a.join(" ")); proces
 
   // the developer's checkout finds this review (its branch); once the PR is merged, no longer
   const I = await import("../server/inbox.ts");
-  assert.deepEqual((await I.reviewsFor(dev, null)).map((r) => r.id), [review.id]);
+  assert.deepEqual(
+    (await I.reviewsFor(dev, null)).map((r) => r.id),
+    [review.id],
+  );
   const merged = { ...R.prStatus(R.getReview(review.id))!, state: "MERGED" };
   DB.exec("update reviews set pr_status = ? where id = ?", JSON.stringify(merged), review.id);
   assert.deepEqual(await I.reviewsFor(dev, null), []);
@@ -143,7 +157,11 @@ else { process.stderr.write("not available in tests: gh " + a.join(" ")); proces
   assert.match(started.descriptionIgnored ?? "", /edited there/);
   assert.notEqual(R.getReview(review.id).description, "my plan");
   assert.throws(() => R.setPrDescription(R.getReview(review.id), { body: "x", author: "me" }), /edited there/);
-  assert.deepEqual((await I.reviewsFor(tmp, sid)).map((r) => r.id), [review.id], "linked to the session that asked");
+  assert.deepEqual(
+    (await I.reviewsFor(tmp, sid)).map((r) => r.id),
+    [review.id],
+    "linked to the session that asked",
+  );
 
   // without a known local branch, the review follows GitHub as before
   DB.exec("update reviews set dev_repo = null where id = ?", review.id);
@@ -206,7 +224,19 @@ else { process.stderr.write("not available in tests: gh " + a.join(" ")); proces
   sh(dev, "push", "-q", "origin", "feature2");
   const head = sh(dev, "rev-parse", "HEAD");
   writeFileSync(prs, JSON.stringify([{ number: 8, url: "https://github.com/o/r2/pull/8", headRefName: "feature2" }]));
-  const prJson = (h: string) => JSON.stringify({ number: 8, title: "F2", body: "", url: "https://github.com/o/r2/pull/8", baseRefName: "main", headRefName: "feature2", headRefOid: h, baseRefOid: "", state: "OPEN", isDraft: true });
+  const prJson = (h: string) =>
+    JSON.stringify({
+      number: 8,
+      title: "F2",
+      body: "",
+      url: "https://github.com/o/r2/pull/8",
+      baseRefName: "main",
+      headRefName: "feature2",
+      headRefOid: h,
+      baseRefOid: "",
+      state: "OPEN",
+      isDraft: true,
+    });
   writeFileSync(pr, prJson(head));
   s = await R.syncGithub(review);
   review = R.getReview(review.id);
@@ -274,14 +304,32 @@ test("squash-merged stack: after merging main into the branch locally, only the 
   sh(gh, "push", "-q", "origin", "main");
   sh(bare, "update-ref", "refs/pull/2/head", upper);
   const prFile = path.join(tmp, "pr3.json");
-  writeFileSync(prFile, JSON.stringify({ number: 2, title: "Upper", body: "", url: "https://github.com/o/r3/pull/2", baseRefName: "main", headRefName: "upper", headRefOid: upper, baseRefOid: sh(bare, "rev-parse", "main"), state: "OPEN", isDraft: false }));
+  writeFileSync(
+    prFile,
+    JSON.stringify({
+      number: 2,
+      title: "Upper",
+      body: "",
+      url: "https://github.com/o/r3/pull/2",
+      baseRefName: "main",
+      headRefName: "upper",
+      headRefOid: upper,
+      baseRefOid: sh(bare, "rev-parse", "main"),
+      state: "OPEN",
+      isDraft: false,
+    }),
+  );
   const fake = path.join(tmp, "fake-gh3.mjs");
-  writeFileSync(fake, `#!/usr/bin/env node
+  writeFileSync(
+    fake,
+    `#!/usr/bin/env node
 import { readFileSync } from "node:fs";
 const a = process.argv.slice(2);
 if (a[0] === "pr" && a[1] === "view") process.stdout.write(readFileSync(${JSON.stringify(prFile)}, "utf8"));
 else process.exit(1);
-`, { mode: 0o755 });
+`,
+    { mode: 0o755 },
+  );
   process.env.PREVIEW_GH = fake;
   sh(bare, "config", "uploadpack.allowFilter", "true");
   sh(tmp, "clone", "-q", "--no-checkout", "--filter=blob:none", `file://${bare}`, clone);
