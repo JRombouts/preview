@@ -155,8 +155,9 @@ export async function inbox(cwd: string, session: string | null): Promise<{ revi
       r.id,
       ...keys,
     );
-    const rows = q<{ id: number; thread_id: number; author: string; body: string; url: string | null; path: string | null; line_start: number | null; line_end: number | null }>(
-      `select c.id, c.thread_id, c.author, c.body, c.url, t.path, t.line_start, t.line_end from comments c join threads t on t.id = c.thread_id
+    const rows = q<{ id: number; thread_id: number; author: string; body: string; url: string | null; gh_pending: number; path: string | null; line_start: number | null; line_end: number | null }>(
+      `select c.id, c.thread_id, c.author, c.body, c.url, exists (select 1 from github_pending p where p.comment_id = c.id) as gh_pending, t.path, t.line_start, t.line_end
+         from comments c join threads t on t.id = c.thread_id
         where t.review_id = ? and t.status = 'open' and c.id > ? order by c.id`,
       r.id,
       cur?.last_comment_id ?? 0,
@@ -164,7 +165,7 @@ export async function inbox(cwd: string, session: string | null): Promise<{ revi
     const agentIds = loadAgents().map((a) => a.id);
     const threads: InboxThread[] = [];
     for (const c of rows) {
-      const text = forSession(c.author, c.body, agentIds, !!c.url);
+      const text = forSession(c.author, c.body, agentIds, !!c.url || !!c.gh_pending);
       if (!text) continue;
       threads.push({
         id: c.thread_id,

@@ -42,7 +42,8 @@ function run(cmd: string, args: string[], cwd?: string, input?: string): Promise
     p.stdout.on("data", (d) => (out += d));
     p.stderr.on("data", (d) => (err += d));
     p.on("error", reject);
-    p.on("close", (code) => (code === 0 ? resolve(out) : reject(new Error(`${cmd} ${args.join(" ")}: ${err.trim() || "exit " + code}`))));
+    // stdout too on failure: `gh api` prints GitHub's error response there (what was wrong, e.g. which field)
+    p.on("close", (code) => (code === 0 ? resolve(out) : reject(Object.assign(new Error(`${cmd} ${args.join(" ")}: ${err.trim() || "exit " + code}`), { stdout: out }))));
   });
 }
 

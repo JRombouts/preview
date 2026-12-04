@@ -1,10 +1,28 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Markdown } from "./Markdown";
-import { ComposerTarget, deliveredToTarget, discardDraft, gotoRevision, postDraft, reply, setCompare, setGhNoReply, setState, setThreadStatus, submitComment, useStore } from "../store";
+import { useMentions } from "./Mentions";
+import {
+  ComposerTarget,
+  deliveredToTarget,
+  discardDraft,
+  editComment,
+  gotoRevision,
+  postDraft,
+  reply,
+  setCommentPending,
+  setCompare,
+  setGhNoReply,
+  setState,
+  setThreadStatus,
+  submitComment,
+  draftAsReviewSummary,
+  useReviewMode,
+  useStore,
+} from "../store";
 import { api } from "../api";
 import type { Agent, Comment, Job, Thread } from "../types";
 import { gotoFile } from "../nav";
-import { forSession, isSessionAuthor, sessionAnsweredLast, unansweredOnGithub } from "../../../server/handoff";
+import { forSession, githubDraftOf, githubTextGuess, isSessionAuthor, sessionAnsweredLast, toGithub as goesToGithub, unansweredOnGithub } from "../../../server/handoff";
 
 function ago(t: number) {
   const s = Math.round((Date.now() - t) / 1000);
@@ -98,6 +116,118 @@ function JobStatus({ job }: { job: Job }) {
   );
 }
 
+/** A review agent (not the reviewer, GitHub, or the developer's session). */
+const isAgentAuthor = (a: string) => a !== "me" && !a.startsWith("github:") && !isSessionAuthor(a);
+
+/**
+ * An agent's reply. Agents never post on GitHub: when asked for a comment there, they end their reply with a draft
+ * (after `<!-- github-draft -->`), which the reviewer adds to their own GitHub review, edits first, or makes the
+ * review's summary. Any other reply on a PR can be the starting point of one ("Add to your GitHub review…" opens it
+ * in the editor first).
+ */
+function AgentBody({ thread, c, onEditForGithub }: { thread: Thread; c: Comment; onEditForGithub: (text: string) => void }) {
+  const hasPr = useStore((s) => !!s.review?.pr_number);
+  const d = githubDraftOf(c.body);
+  if (!d)
+    return (
+      <>
+        <Markdown text={c.body} />
+        {hasPr && (
+          <div className="in-review small">
+            <button
+              className="mini"
+              title="Opens this reply in the editor as your comment (only the part below its divider line, if it has one): check and edit it, then add it to your review. It goes to GitHub when you submit the review."
+              onClick={() => onEditForGithub(githubTextGuess(c.body))}
+            >
+              Add to your GitHub review…
+            </button>
+          </div>
+        )}
+      </>
+    );
+  // already taken: the reviewer's comment with this text, after this reply
+  const taken = thread.comments.find((x) => x.author === "me" && x.id > c.id && x.body.trim() === d.draft);
+  return (
+    <>
+      {d.before && <Markdown text={d.before} />}
+      <div className="gh-draft agent-draft">
+        <div className="gh-draft-head">
+          <span className="tag">draft for your GitHub review</span>
+          <span className="spacer" />
+          {taken && <span className="muted small">{taken.url ? "posted on GitHub ✓" : "added to your review ✓"}</span>}
+        </div>
+        <div className="gh-draft-body">
+          <Markdown text={d.draft} />
+        </div>
+        {!taken && hasPr && (
+          <div className="gh-draft-foot">
+            <span className="spacer" />
+            <button className="mini ghost" title="Make it the summary of your review (next to the verdict)" onClick={() => void draftAsReviewSummary(d.draft)}>
+              Use as summary
+            </button>
+            <button className="mini ghost" onClick={() => onEditForGithub(d.draft)}>
+              Edit first…
+            </button>
+            <button className="mini primary" title="Pending in your review as your comment: it goes to GitHub when you submit the review" onClick={() => void reply(thread.id, d.draft, undefined, false, { github_review: true })}>
+              Add to your GitHub review
+            </button>
+          </div>
+        )}
+      </div>
+      {d.after && <Markdown text={d.after} />}
+    </>
+  );
+}
+
+/**
+ * The reviewer's comment and their GitHub review: pending in it (edit it, or take it out: it stays here), just
+ * submitted, or (in review mode) one click to add it.
+ */
+function InReview({ thread, c, reviewMode, onEdit, editing }: { thread: Thread; c: Comment; reviewMode: boolean; onEdit: () => void; editing: boolean }) {
+  const agents = useStore((s) => s.agents);
+  if (c.author !== "me" || editing) return null;
+  if (c.gh_pending === "pending")
+    return (
+      <div className="in-review small">
+        <span className="tag pending" title="It goes to GitHub when you submit your review (Finish your review, top right)">
+          pending · your GitHub review
+        </span>
+        {c.gh_error && (
+          <span className="err ellipsis" title={c.gh_error}>
+            not posted last time: {c.gh_error}
+          </span>
+        )}
+        <span className="spacer" />
+        <button className="mini ghost" onClick={onEdit}>
+          Edit
+        </button>
+        <button className="mini ghost" title="Keep it here only" onClick={() => void setCommentPending(c.id, false)}>
+          Remove from review
+        </button>
+      </div>
+    );
+  if (c.gh_pending === "posted")
+    return (
+      <div className="in-review small">
+        <span className="tag">submitted · finding it on GitHub…</span>
+      </div>
+    );
+  if (!reviewMode || c.url || thread.kind === "explain") return null;
+  // a question for an agent or the session stays here
+  const own = c.body
+    .split("\n")
+    .filter((l) => !/^\s*>/.test(l))
+    .join("\n");
+  if ([...agents.map((a) => a.id), "session"].some((id) => new RegExp(`(^|[^\\w])@${id}\\b`, "i").test(own))) return null;
+  return (
+    <div className="in-review small">
+      <button className="mini ghost" title="It goes to GitHub with your review when you submit it" onClick={() => void setCommentPending(c.id, true)}>
+        Add to your GitHub review
+      </button>
+    </div>
+  );
+}
+
 /** Whether a comment goes to the developer's own session, and whether it has been delivered. */
 function SessionRoute({ thread, c }: { thread: Thread; c: Thread["comments"][number] }) {
   const agents = useStore((s) => s.agents);
@@ -105,7 +235,7 @@ function SessionRoute({ thread, c }: { thread: Thread; c: Thread["comments"][num
   const linked = sessions?.sessions ?? [];
   if (!linked.length || thread.status !== "open") return null;
   const target = linked.find((x) => x.current) ?? linked[0];
-  const text = forSession(c.author, c.body, agents.map((a) => a.id), !!c.url);
+  const text = forSession(c.author, c.body, agents.map((a) => a.id), goesToGithub(c));
   if (text) {
     const delivered = deliveredToTarget(sessions) >= c.id;
     return (
@@ -230,6 +360,9 @@ export function ThreadView({ thread, compact = false, where: place }: { thread: 
   const [collapsed, setCollapsed] = useState(thread.status === "resolved" && !drafted);
   useEffect(() => setCollapsed(thread.status === "resolved" && !drafted), [thread.status, drafted]);
   const [editingDraft, setEditingDraft] = useState(false);
+  const [editing, setEditing] = useState<number | null>(null);
+  // an agent's text, being turned into the reviewer's comment for their GitHub review
+  const [forGithub, setForGithub] = useState<string | null>(null);
   // "Go to" from Next steps: scroll this thread fully into view and flash it
   const box = useRef<HTMLDivElement>(null);
   const focus = useStore((s) => (s.focusThread?.id === thread.id && s.focusThread.where === place ? s.focusThread : null));
@@ -261,6 +394,8 @@ export function ThreadView({ thread, compact = false, where: place }: { thread: 
   const lastAgent = sessionAnswered ? undefined : [...thread.comments].reverse().find((c) => c.author !== "me" && !isSessionAuthor(c.author) && !c.author.startsWith("github:"))?.author;
   const sessions = useStore((s) => s.sessions);
   const fromGithub = thread.comments.some((c) => c.author.startsWith("github:"));
+  // comments go into the reviewer's GitHub review (posted when they submit it) instead of straight to GitHub
+  const reviewMode = useReviewMode();
   // resolved here, but the colleague on GitHub has had no reply there yet
   const answerOnGithub =
     thread.status === "resolved" && !(sessions?.prefs.ghNoReply ?? []).includes(thread.id) && unansweredOnGithub(thread, sessions?.prefs.ghLogin);
@@ -333,9 +468,24 @@ export function ThreadView({ thread, compact = false, where: place }: { thread: 
               </div>
               {c.author === "me" && thread.kind === "explain" ? (
                 <div className="muted small">{c.body.replace(/^@\S+\s+/, "").slice(0, 160)}…</div>
+              ) : editing === c.id ? (
+                <Composer
+                  target={null}
+                  initial={c.body}
+                  review={false}
+                  submitLabel="Save"
+                  hint="Still pending: change it before your review goes to GitHub"
+                  onCancel={() => setEditing(null)}
+                  onSubmit={async (body) => {
+                    if (await editComment(c.id, body)) setEditing(null);
+                  }}
+                />
+              ) : isAgentAuthor(c.author) ? (
+                <AgentBody thread={thread} c={c} onEditForGithub={(text) => (setReplying(false), setForGithub(text))} />
               ) : (
                 <Markdown text={c.body} breaks={!!c.url} />
               )}
+              <InReview thread={thread} c={c} reviewMode={reviewMode} onEdit={() => setEditing(c.id)} editing={editing === c.id} />
               <SessionRoute thread={thread} c={c} />
             </div>
           ))}
@@ -348,6 +498,7 @@ export function ThreadView({ thread, compact = false, where: place }: { thread: 
                 target={null}
                 hint="Your session's draft for GitHub: posted exactly as you leave it (untick to send it to your session as a comment instead)"
                 initial={thread.github_draft.text}
+                review={false}
                 github={{ login: sessions?.prefs.ghLogin ?? null, checked: true }}
                 onCancel={() => setEditingDraft(false)}
                 onSubmit={async (body, mode, github) => {
@@ -358,24 +509,40 @@ export function ThreadView({ thread, compact = false, where: place }: { thread: 
             ) : (
               <GithubDraft thread={thread} onEdit={() => setEditingDraft(true)} />
             ))}
-          {replying ? (
+          {forGithub !== null ? (
+            <Composer
+              target={null}
+              initial={forGithub}
+              review={true}
+              hint="Your comment, from the agent's reply: check and edit it, then Add to review. Nothing goes to GitHub until you submit your review (Finish your review, top right)."
+              onCancel={() => setForGithub(null)}
+              onSubmit={async (body, mode, github, inReview) => {
+                await reply(thread.id, body, mode, github, inReview ? { github_review: true } : {});
+                setForGithub(null);
+              }}
+            />
+          ) : replying ? (
             <Composer
               target={null}
               initial={lastAgent ? `@${lastAgent} ` : ""}
-              github={fromGithub ? { login: sessions?.prefs.ghLogin ?? null, checked: githubFirst } : undefined}
+              // in review mode a reply goes into the GitHub review (posted with it), not straight to GitHub; a
+              // conversation with an agent here stays here unless the reviewer ticks the box
+              github={fromGithub && !reviewMode ? { login: sessions?.prefs.ghLogin ?? null, checked: githubFirst } : undefined}
+              reviewDefault={fromGithub || !thread.comments.some((c) => c.author !== "me" && !c.author.startsWith("github:"))}
               onCancel={() => {
                 setReplying(false);
                 setGithubFirst(false);
               }}
-              onSubmit={async (body, mode, github) => {
-                await reply(thread.id, body, mode, github);
+              onSubmit={async (body, mode, github, inReview) => {
+                await reply(thread.id, body, mode, github, inReview ? { github_review: true } : {});
                 setReplying(false);
                 setGithubFirst(false);
               }}
             />
           ) : (
             <button className="reply-btn" onClick={() => setReplying(true)}>
-              Reply{lastAgent ? ` (@${lastAgent} to follow up)` : sessionAnswered ? " (back to your session)" : ""}…{fromGithub ? " (here, or also on GitHub)" : ""}
+              Reply{lastAgent ? ` (@${lastAgent} to follow up)` : sessionAnswered ? " (back to your session)" : ""}…
+              {reviewMode && (fromGithub || !lastAgent) ? " (into your GitHub review)" : fromGithub ? " (here, or also on GitHub)" : ""}
             </button>
           )}
         </>
@@ -391,15 +558,24 @@ export function Composer({
   onCancel,
   github,
   hint,
+  review,
+  reviewDefault = true,
+  submitLabel,
 }: {
   target: ComposerTarget | null;
   initial?: string;
   /** a line above the text box, saying what this is */
   hint?: string;
-  onSubmit?: (body: string, mode?: string, github?: boolean) => Promise<void>;
+  /** inReview: the comment goes into the reviewer's GitHub review (pending until they submit it) */
+  onSubmit?: (body: string, mode?: string, github?: boolean, inReview?: boolean) => Promise<void>;
   onCancel?: () => void;
   /** the thread came from GitHub: the reply may also be posted there (as `login`; `checked`: ticked to start with) */
   github?: { login: string | null; checked?: boolean };
+  /** offer "into your GitHub review" (default: when the review is in review mode); false: never */
+  review?: boolean;
+  /** the box starts ticked */
+  reviewDefault?: boolean;
+  submitLabel?: string;
 }) {
   const realAgents = useStore((s) => s.agents);
   const sessions = useStore((s) => s.sessions);
@@ -416,8 +592,10 @@ export function Composer({
   const [text, setText] = useState(initial);
   const [readOnly, setReadOnly] = useState(false);
   const [toGithub, setToGithub] = useState(!!github?.checked);
+  const reviewMode = useReviewMode();
+  const offerReview = (review ?? reviewMode) && !github;
+  const [intoReview, setIntoReview] = useState(reviewDefault);
   const [busy, setBusy] = useState(false);
-  const [mentionIdx, setMentionIdx] = useState(0);
   const ta = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     const el = ta.current;
@@ -426,15 +604,8 @@ export function Composer({
     el.setSelectionRange(el.value.length, el.value.length);
   }, []);
 
-  const mention = useMemo(() => {
-    const el = ta.current;
-    const pos = el?.selectionStart ?? text.length;
-    const m = /(^|\s)@([\w.-]*)$/.exec(text.slice(0, pos));
-    if (!m) return null;
-    const q = m[2].toLowerCase();
-    const list = agents.filter((a) => a.id.toLowerCase().startsWith(q) || a.label.toLowerCase().startsWith(q));
-    return list.length ? { q, list, start: pos - m[2].length } : null;
-  }, [text, agents]);
+  // @agents, @session, and on a PR the people on GitHub
+  const mentions = useMentions({ text, setText, ta, agents, chip: (a) => <AgentChip id={a.id} agents={agents} /> });
 
   // quoted lines are someone else's words: they mention no one (as on the server)
   const own = text
@@ -444,26 +615,21 @@ export function Composer({
   const mentioned = agents.filter((a) => new RegExp(`(^|[^\\w])@${a.id}\\b`, "i").test(own));
   const posting = !!github && toGithub;
   const blocked = posting && mentioned.length > 0;
+  // a comment for an agent (or the session) is not for GitHub: it stays here, whatever the box says
+  const reviewing = offerReview && intoReview && mentioned.length === 0;
 
   const submit = async () => {
     if (!text.trim() || busy || blocked) return;
     setBusy(true);
     try {
-      if (onSubmit) await onSubmit(text, readOnly ? "read" : undefined, posting);
-      else if (target) await submitComment(target, text, readOnly ? "read" : undefined);
+      if (onSubmit) await onSubmit(text, readOnly ? "read" : undefined, posting, reviewing);
+      else if (target) await submitComment(target, text, readOnly ? "read" : undefined, reviewing);
       setText("");
     } finally {
       setBusy(false);
     }
   };
 
-  const insertMention = (id: string) => {
-    if (!mention) return;
-    const pos = ta.current?.selectionStart ?? text.length;
-    const next = text.slice(0, mention.start) + id + " " + text.slice(pos);
-    setText(next);
-    setTimeout(() => ta.current?.focus(), 0);
-  };
 
   const label = target?.path ? `${target.path}${target.lineStart ? `:${target.lineStart}${target.lineEnd !== target.lineStart ? "-" + target.lineEnd : ""}` : ""}${target.side === "base" ? " (old)" : ""}` : null;
 
@@ -478,19 +644,10 @@ export function Composer({
         placeholder={`Comment… mention ${agents.map((a) => "@" + a.id).join(", ")} to ask an agent to answer or change the code`}
         onChange={(e) => {
           setText(e.target.value);
-          setMentionIdx(0);
+          mentions.reset();
         }}
         onKeyDown={(e) => {
-          if (mention && (e.key === "Tab" || (e.key === "Enter" && !e.metaKey && !e.ctrlKey))) {
-            e.preventDefault();
-            insertMention(mention.list[mentionIdx % mention.list.length].id);
-            return;
-          }
-          if (mention && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
-            e.preventDefault();
-            setMentionIdx((i) => i + (e.key === "ArrowDown" ? 1 : mention.list.length - 1));
-            return;
-          }
+          if (mentions.onKeyDown(e)) return;
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
             e.preventDefault();
             void submit();
@@ -503,15 +660,7 @@ export function Composer({
           }
         }}
       />
-      {mention && (
-        <div className="mentions">
-          {mention.list.map((a, i) => (
-            <div key={a.id} className={`mention ${i === mentionIdx % mention.list.length ? "sel" : ""}`} onMouseDown={(e) => (e.preventDefault(), insertMention(a.id))}>
-              <AgentChip id={a.id} agents={agents} /> <span className="muted">{a.label}{a.model ? ` · ${a.model}` : ""}{!a.available ? " · not installed" : ""}</span>
-            </div>
-          ))}
-        </div>
-      )}
+      {mentions.menu}
       <div className="composer-foot">
         {mentioned.length > 0 && mentioned.some((a) => a.canEdit) && (
           <label className="small" title="When unchecked, agents only answer and never touch files">
@@ -523,9 +672,16 @@ export function Composer({
             <input type="checkbox" checked={toGithub} onChange={(e) => setToGithub(e.target.checked)} /> also post on GitHub{github.login ? ` as @${github.login}` : ""}
           </label>
         )}
+        {offerReview && (
+          <label className="small" title="Pending until you submit your review (Finish your review, top right): then it goes to GitHub with the others">
+            <input type="checkbox" checked={intoReview && mentioned.length === 0} disabled={mentioned.length > 0} onChange={(e) => setIntoReview(e.target.checked)} /> into your
+            GitHub review
+          </label>
+        )}
         {blocked && <span className="err small">remove {mentioned.map((a) => "@" + a.id).join(", ")} to post on GitHub</span>}
         {posting && !blocked && text.trim() && <span className="muted small">→ GitHub (not your session)</span>}
-        {!posting && mentioned.length === 0 && author && text.trim() && <span className="muted small">→ your session «{author.title}» (queued; @claude to ask here instead)</span>}
+        {reviewing && text.trim() && <span className="muted small">→ pending in your GitHub review (not your session)</span>}
+        {!posting && !reviewing && mentioned.length === 0 && author && text.trim() && <span className="muted small">→ your session «{author.title}» (queued; @claude to ask here instead)</span>}
         {!posting && mentioned.length > 0 && (
           <span className="muted small" title={author && sessions?.prefs.author !== "off" && mentioned.some((a) => a.id === "claude") ? "@claude answers with the authoring session's context (see the Session tab)" : undefined}>
             → {mentioned.map((a) => (a.id === "session" ? "your session (queued)" : a.id === "claude" && author && sessions?.prefs.author !== "off" ? "@claude ↳ session context" : "@" + a.id)).join(", ")}
@@ -535,7 +691,7 @@ export function Composer({
         <span className="muted small">⌘/Ctrl+Enter to send · Esc to cancel</span>
         <button onClick={() => (onCancel ? onCancel() : setState({ composer: null }))}>Cancel</button>
         <button className="primary" disabled={!text.trim() || busy || blocked} onClick={() => void submit()}>
-          {posting ? "Post on GitHub" : mentioned.length ? "Send" : "Comment"}
+          {submitLabel ?? (posting ? "Post on GitHub" : reviewing ? "Add to review" : mentioned.length ? "Send" : "Comment")}
         </button>
       </div>
     </div>

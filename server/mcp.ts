@@ -6,7 +6,7 @@
 //
 // The bridge talks to the running preview server over HTTP (PREVIEW_URL, default http://localhost:4317).
 
-import { authorLabel, forSession, sessionAnsweredLast, unansweredOnGithub } from "./handoff.ts";
+import { authorLabel, forSession, sessionAnsweredLast, toGithub, unansweredOnGithub } from "./handoff.ts";
 import { createInterface } from "node:readline";
 import { realpathSync } from "node:fs";
 import path from "node:path";
@@ -289,7 +289,7 @@ async function call(name: string, a: Record<string, any>): Promise<string> {
           : "") +
         (drafted.length ? `\nYour drafts for GitHub, not posted yet: thread${drafted.length > 1 ? "s" : ""} ${drafted.map((t) => t.id).join(", ")}.` : "");
       if (!list.length) return `No open review threads that need you.${tail}`;
-      const forYou = list.filter((t) => t.comments.some((c: any) => forSession(c.author, c.body, agentIds, !!c.url)));
+      const forYou = list.filter((t) => t.comments.some((c: any) => forSession(c.author, c.body, agentIds, toGithub(c))));
       const header = `${list.length} open thread${list.length > 1 ? "s" : ""}; ${forYou.length} for you (marked FOR YOU: requests from the reviewer, or hand-offs from review agents answering the reviewer). The others are conversations between the reviewer and review agents, for context.\n\n`;
       return (
         header +
@@ -297,7 +297,7 @@ async function call(name: string, a: Record<string, any>): Promise<string> {
           .map((t) => {
             const convo = t.comments.map((c: any) => `  - ${authorLabel(c.author)}${c.author.startsWith("github:") && c.url ? ` ${c.url}` : ""}: ${c.body.replace(/\n/g, "\n    ")}`).join("\n");
             const draft = t.github_draft ? `\n  Your draft reply for GitHub (not posted; the reviewer posts it):\n    ${t.github_draft.text.replace(/\n/g, "\n    ")}` : "";
-            const toYou = t.comments.some((c: any) => forSession(c.author, c.body, agentIds, !!c.url)) ? ", FOR YOU" : "";
+            const toYou = t.comments.some((c: any) => forSession(c.author, c.body, agentIds, toGithub(c))) ? ", FOR YOU" : "";
             const state = answered(t) ? ", answered by you, waiting for the reviewer to check" : "";
             return `### Thread ${t.id} — ${where(t)} [${t.status}${t.outdated ? ", code changed since" : ""}${toYou}${state}]\n${t.excerpt ? "```\n" + t.excerpt + "\n```\n" : ""}${convo}${draft}`;
           })

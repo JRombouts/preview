@@ -7,6 +7,7 @@ import { Resizer, clampWidth } from "./Resizer";
 import { attrShort } from "./Session";
 import { formatKey } from "../commands";
 import { openNextSteps, useNextSteps } from "./NextSteps";
+import { GithubReviewButton, GithubReviewDialog } from "./GithubReview";
 
 export function ReviewScreen({ id }: { id: number }) {
   useEffect(() => {
@@ -43,6 +44,7 @@ export function ReviewScreen({ id }: { id: number }) {
         {panel && <Resizer which="panel" />}
         <Panel />
       </div>
+      <GithubReviewDialog />
     </div>
   );
 }
@@ -116,6 +118,7 @@ function TopBar() {
           {next.step === "wait" && next.target?.busy ? <span className="spinner" /> : null} {next.label} ▸
         </button>
       )}
+      <GithubReviewButton />
       {running > 0 && (
         <button className="mini" onClick={() => setState({ panel: "activity" })} title="Agent activity">
           <span className="spinner" /> {running} agent{running > 1 ? "s" : ""} working

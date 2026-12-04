@@ -4,6 +4,7 @@
 
 import { useMemo } from "react";
 import { THREAD_STATES, classifyThread, unansweredOnGithub, type ThreadState } from "../../../server/handoff";
+import { usePendingCount } from "./GithubReview";
 import { deliveredToTarget, getState, gotoRevision, prStatusOf, refreshNow, savePref, setState, setThreadStatus, targetSession, toast, useStore, type State } from "../store";
 import { tildify } from "../paths";
 import { gotoThread } from "../nav";
@@ -180,8 +181,30 @@ async function copy(text: string, button: HTMLElement) {
   toast("Selected: press Ctrl/⌘+C", "info");
 }
 
+/** The reviewer's comments waiting in their GitHub review: nothing is on GitHub until they submit it. */
+function PendingReview() {
+  const pending = usePendingCount();
+  if (!pending) return null;
+  return (
+    <div className="ns cur">
+      <div className="ns-head">
+        <b>
+          {pending} comment{pending === 1 ? "" : "s"} pending in your GitHub review
+        </b>
+        <span className="spacer" />
+        <button className="mini primary" onClick={() => setState({ ghReview: true })}>
+          Finish your review
+        </button>
+      </div>
+      <div className="small muted">Not on GitHub yet: they go out together when you submit the review, with your summary and verdict.</div>
+    </div>
+  );
+}
+
 export function NextSteps() {
   const n = useNextSteps();
+  // the pending review is the next step then (see PendingReview)
+  const pending = usePendingCount();
   const threads = useStore((s) => s.threads);
   if (!threads.length) return null;
   const cur = (s: typeof n.step) => (n.step === s ? "cur" : "");
@@ -195,6 +218,7 @@ export function NextSteps() {
   return (
     <section className="next-steps">
       <h4>Next steps</h4>
+      <PendingReview />
       {n.decide.length > 0 && (
         <div className={`ns ${cur("decide")}`}>
           <div className="ns-head">
@@ -373,7 +397,7 @@ export function NextSteps() {
           <b>Merged ✓</b> <span className="small muted">The pull request is merged: this review is finished.</span>
         </div>
       )}
-      {n.step === "done" && (
+      {n.step === "done" && !pending && (
         <div className="ns cur">
           <b>{n.pr?.state === "CLOSED" ? "The pull request was closed." : "Nothing waiting."}</b>{" "}
           <span className="small muted">

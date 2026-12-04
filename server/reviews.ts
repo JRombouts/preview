@@ -71,6 +71,8 @@ export interface PrStatus {
   local: boolean;
   /** the latest revision has uncommitted changes (a local review of a working tree) */
   dirty?: boolean;
+  /** the pull request's author on GitHub (a colleague's PR: the reviewer's comments go into their GitHub review) */
+  author?: string | null;
   at: number;
 }
 
@@ -369,6 +371,7 @@ async function localPrStatus(review: ReviewRow, rev: RevisionRow, info: PrInfo |
     diverged: ahead > 0 && behind !== 0,
     local: true,
     dirty,
+    author: info?.author?.login ?? null,
     at: now(),
   };
 }
@@ -396,7 +399,8 @@ export async function refreshFromGithub(review: ReviewRow) {
   if (!hasPr(review)) return;
   const info = await prView({ slug: review.gh_slug!, number: review.pr_number! });
   const old = prStatus(review);
-  if (!old || old.prHead !== info.headRefOid || old.state !== (info.state ?? null) || old.draft !== !!info.isDraft) {
+  const author = info.author?.login ?? null;
+  if (!old || old.prHead !== info.headRefOid || old.state !== (info.state ?? null) || old.draft !== !!info.isDraft || (old.author ?? null) !== author) {
     const latest = revision(review.id);
     let status: PrStatus;
     if (review.source === "local") status = await localPrStatus(review, latest, info);
@@ -411,7 +415,7 @@ export async function refreshFromGithub(review: ReviewRow) {
       const base = (await git.revParse(`${prefix}/base`)) ? [`^${prefix}/base`] : [];
       const ahead = head === info.headRefOid ? 0 : await count(head, `^${info.headRefOid}`, ...base);
       const behind = head === info.headRefOid ? 0 : await count(`${head}..${info.headRefOid}`);
-      status = { ...(old ?? { local: false }), state: info.state ?? null, draft: !!info.isDraft, url: info.url, prHead: info.headRefOid, head, ahead, behind, diverged: ahead > 0 && behind > 0, at: now() };
+      status = { ...(old ?? { local: false }), state: info.state ?? null, draft: !!info.isDraft, url: info.url, prHead: info.headRefOid, head, ahead, behind, diverged: ahead > 0 && behind > 0, author, at: now() };
     }
     exec("update reviews set pr_status = ? where id = ?", JSON.stringify(status), review.id);
     publish({ type: "review", reviewId: review.id });
@@ -439,6 +443,7 @@ export async function syncGithub(review: ReviewRow, cause?: string) {
     behind: r.behind,
     diverged: r.diverged,
     local: !!r.localHead,
+    author: r.info.author?.login ?? null,
     at: now(),
   };
   exec("update reviews set pr_status = ? where id = ?", JSON.stringify(status), review.id);
@@ -958,6 +963,10 @@ export interface CommentRow {
   created_at: number;
   /** imported from GitHub: the comment there */
   url?: string | null;
+  /** the reviewer's comment in their GitHub review: "pending" (not submitted yet) or "posted" (submitted, not matched yet) */
+  gh_pending?: "pending" | "posted" | null;
+  /** why it could not be posted the last time the review was submitted */
+  gh_error?: string | null;
 }
 
 export async function createThread(
@@ -1048,8 +1057,13 @@ export async function threadsFor(review: ReviewRow, seq: number | null): Promise
     review.id,
   ))
     drafts.set(d.thread_id, { author: d.author, body: d.body, text: d.text, inline: !!d.inline, created_at: d.created_at, updated_at: d.updated_at });
+  const pending = new Map(
+    q<{ comment_id: number; state: "pending" | "posted"; error: string | null }>("select comment_id, state, error from github_pending where review_id = ?", review.id).map((p) => [p.comment_id, p]),
+  );
   const byThread = new Map<number, CommentRow[]>();
   for (const c of comments) {
+    const p = pending.get(c.id);
+    if (p) (c.gh_pending = p.state, (c.gh_error = p.error));
     let a = byThread.get(c.thread_id);
     if (!a) byThread.set(c.thread_id, (a = []));
     a.push(c);

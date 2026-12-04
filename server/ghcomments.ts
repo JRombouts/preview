@@ -1,10 +1,14 @@
 // Comments from the pull request on GitHub, mirrored into the review. Nothing is posted back by itself: only the
-// reviewer's own replies, when they choose to post one (or a draft of their session's).
+// reviewer's own replies, when they choose to post one (or a draft of their session's), and their review when they
+// submit it (ghreview.ts).
 //
 //  * inline review comments become threads on their lines (replies join the thread of the comment they answer);
-//    a comment on a file outside the review's change set becomes a change-set thread that names path:line;
+//    a comment on an older commit is anchored in that commit's version of the file, so it follows the code (or
+//    shows as outdated); a comment on a file outside the review's change set becomes a change-set thread that names
+//    path:line;
 //  * conversation comments and review summaries ("Approved", a review's body) become change-set threads;
-//  * bots (CI, coverage) are skipped.
+//  * bots' inline comments (code review bots such as Codex) are imported; their conversation comments and review
+//    summaries (CI, coverage, receipts) are skipped.
 // Authors are recorded as "github:<login>", never "me": they are not the reviewer using this tool, so they are not
 // routed to the developer's session automatically, and they never start an agent (even if they say @claude).
 // Re-importing is idempotent (keyed by GitHub id); edited comments are updated, and GitHub's resolved state of a
@@ -12,7 +16,8 @@
 
 import { exec, q, q1 } from "./db.ts";
 import { gh } from "./github.ts";
-import { HttpError, createThread, revisions, type CommentRow, type ReviewRow } from "./reviews.ts";
+import { HttpError, changeSetFor, createThread, revision, revisions, type CommentRow, type ReviewRow } from "./reviews.ts";
+import { gitFor, splitLines } from "./git.ts";
 import { loadAgents, mentionedAgents, unquoted } from "./agents.ts";
 import { mentionsSession, sessionAnsweredLast } from "./handoff.ts";
 import { publish } from "./events.ts";
@@ -20,7 +25,7 @@ import { reviewPrefs, setReviewPrefs } from "./authoring.ts";
 
 let viewer: Promise<string | null> | null = null;
 /** The GitHub login `gh` is authenticated as: the reviewer. */
-function ghViewer(): Promise<string | null> {
+export function ghViewer(): Promise<string | null> {
   viewer ??= gh(["api", "user", "--jq", ".login"]).then((s) => s.trim() || null, () => ((viewer = null), null));
   return viewer;
 }
@@ -33,6 +38,7 @@ interface GhUser {
 export interface GhReviewComment {
   id: number;
   in_reply_to_id?: number | null;
+  pull_request_review_id?: number | null;
   user: GhUser | null;
   body: string;
   path: string;
@@ -109,7 +115,8 @@ export async function fetchGithubComments(slug: string, number: number): Promise
 }
 
 const isBot = (u: GhUser | null) => !u || u.type === "Bot" || /\[bot\]$/.test(u.login);
-const author = (u: GhUser | null) => `github:${u?.login ?? "ghost"}`;
+/** "github:<login>"; a bot's login always ends in [bot] (GitHub's own, like Copilot, don't). */
+const author = (u: GhUser | null) => `github:${u?.login ?? "ghost"}${u?.type === "Bot" && !/\[bot\]$/.test(u.login) ? "[bot]" : ""}`;
 const ms = (t: string | null | undefined) => (t ? Date.parse(t) || Date.now() : Date.now());
 
 function mapped(reviewId: number, kind: string, id: number) {
@@ -121,13 +128,13 @@ function mapped(reviewId: number, kind: string, id: number) {
   );
 }
 
-function insertComment(threadId: number, who: string, body: string, url: string, at: number): number {
+export function insertComment(threadId: number, who: string, body: string, url: string, at: number): number {
   const { lastInsertRowid } = exec("insert into comments (thread_id, author, body, job_id, created_at, url) values (?, ?, ?, null, ?, ?)", threadId, who, body, at, url);
   exec("update threads set updated_at = max(updated_at, ?) where id = ?", at, threadId);
   return Number(lastInsertRowid);
 }
 
-function remember(reviewId: number, kind: string, id: number, threadId: number, commentId: number, updated: string, resolved: boolean | null) {
+export function remember(reviewId: number, kind: string, id: number, threadId: number, commentId: number, updated: string, resolved: boolean | null) {
   exec(
     "insert into github_comments (review_id, gh_kind, gh_id, thread_id, comment_id, gh_updated, gh_resolved) values (?, ?, ?, ?, ?, ?, ?)",
     reviewId,
@@ -146,6 +153,64 @@ async function newThread(review: ReviewRow, seq: number, at: number, input: Para
   return t.id;
 }
 
+/**
+ * A thread on lines of the file as it was at `commit` (not one of the review's revisions): the thread keeps that
+ * version's blob, so it is carried onto the revision shown like any other thread (on the same code, or outdated with
+ * the code it was about). Null when the commit or the file is not here, or the file is not in the change set.
+ */
+async function threadAtCommit(review: ReviewRow, seq: number, at: number, commit: string, path: string, side: "head" | "base", lines: [number, number]): Promise<number | null> {
+  const git = gitFor(review.workdir);
+  let at0: string | null = commit;
+  if (side === "base") {
+    const tip = await git.revParse(review.base_ref);
+    at0 = tip ? await git.mergeBase(tip, commit) : null;
+    if (!at0) return null;
+  }
+  const blob = (await git.tryRun(["rev-parse", "--verify", "--quiet", `${at0}:${path}`]))?.trim();
+  if (!blob) return null;
+  const cs = await changeSetFor(review, revision(review.id, seq));
+  if (!cs.byPath.has(path)) return null;
+  const text = splitLines(await git.blobText(blob));
+  const { lastInsertRowid } = exec(
+    `insert into threads (review_id, rev_seq, path, side, blob, line_start, line_end, excerpt, kind, created_at, updated_at)
+     values (?, ?, ?, ?, ?, ?, ?, ?, 'comment', ?, ?)`,
+    review.id,
+    seq,
+    path,
+    side,
+    blob,
+    lines[0],
+    lines[1],
+    text.slice(lines[0] - 1, lines[1]).join("\n"),
+    at,
+    at,
+  );
+  return Number(lastInsertRowid);
+}
+
+/**
+ * A comment of the reviewer's that went out in a review submitted from here (ghreview.ts): match it to the comment
+ * here by its review and exact text, and record its GitHub id and link. True when it was one.
+ */
+function adoptPosted(review: ReviewRow, c: GhReviewComment): boolean {
+  if (!c.pull_request_review_id) return false;
+  const cands = q<{ comment_id: number; thread_id: number; text: string; path: string | null }>(
+    `select p.comment_id, cm.thread_id, p.text, t.path from github_pending p join comments cm on cm.id = p.comment_id join threads t on t.id = cm.thread_id
+      where p.review_id = ? and p.state = 'posted' and p.gh_review = ? order by cm.created_at, cm.id`,
+    review.id,
+    c.pull_request_review_id,
+  );
+  // by its text (as GitHub may store it: other line endings, no trailing blank lines); else the only one on that file
+  const norm = (s: string) => s.replace(/\r\n?/g, "\n").trim();
+  const onFile = cands.filter((x) => x.path === c.path);
+  const p = cands.find((x) => norm(x.text) === norm(c.body)) ?? (onFile.length === 1 ? onFile[0] : null);
+  if (!p) return false;
+  exec("update comments set url = ? where id = ?", c.html_url, p.comment_id);
+  remember(review.id, "review_comment", c.id, p.thread_id, p.comment_id, c.updated_at, null);
+  exec("delete from github_pending where comment_id = ?", p.comment_id);
+  return true;
+}
+
 const locks = new Map<number, Promise<unknown>>();
 
 /** Mirror the fetched comments into the review. Serialised per review (sync runs from several places). */
@@ -153,7 +218,7 @@ export function importGithubComments(review: ReviewRow, data: GhComments): Promi
   return locked(review.id, () => doImport(review, data));
 }
 
-async function doImport(review: ReviewRow, data: GhComments): Promise<{ added: number; updated: number }> {
+export async function doImport(review: ReviewRow, data: GhComments): Promise<{ added: number; updated: number }> {
   const revs = revisions(review.id);
   if (!revs.length) return { added: 0, updated: 0 };
   const latest = revs[revs.length - 1].seq;
@@ -173,8 +238,9 @@ async function doImport(review: ReviewRow, data: GhComments): Promise<{ added: n
     return true;
   };
 
-  // inline review comments: roots first (oldest first), then replies
-  const rc = data.reviewComments.filter((c) => !isBot(c.user)).sort((a, b) => ms(a.created_at) - ms(b.created_at) || a.id - b.id);
+  // inline review comments (bots' too: a code review bot's comment is what a colleague's reply answers): roots first
+  // (oldest first), then replies
+  const rc = [...data.reviewComments].sort((a, b) => ms(a.created_at) - ms(b.created_at) || a.id - b.id);
   const ids = new Set(rc.map((c) => c.id));
   const isRoot = (c: GhReviewComment) => !c.in_reply_to_id || !ids.has(c.in_reply_to_id);
   for (const c of [...rc.filter(isRoot), ...rc.filter((c) => !isRoot(c))]) {
@@ -191,18 +257,36 @@ async function doImport(review: ReviewRow, data: GhComments): Promise<{ added: n
       }
       continue;
     }
+    // the reviewer's own comment from a review submitted here: it is already here, now it has its GitHub id
+    if (adoptPosted(review, c)) {
+      updated++;
+      continue;
+    }
     const at = ms(c.created_at);
     let threadId: number | null = null;
     if (!isRoot(c)) threadId = mapped(review.id, "review_comment", c.in_reply_to_id!)?.thread_id ?? null;
+    else {
+      // its replies came in before it (bots' comments used to be skipped): it joins their thread, at the top
+      for (const r of rc) {
+        if (r.in_reply_to_id !== c.id) continue;
+        threadId = mapped(review.id, "review_comment", r.id)?.thread_id ?? null;
+        if (threadId !== null) break;
+      }
+      if (threadId !== null && resolved !== null) exec("update threads set status = ? where id = ?", resolved ? "resolved" : "open", threadId);
+    }
     let body = c.body;
     if (threadId === null) {
       const outdated = c.line == null;
       const line = c.line ?? c.original_line;
       const start = (outdated ? c.original_start_line : c.start_line) ?? line;
-      const seq = revOf(outdated ? c.original_commit_id : c.commit_id) ?? latest;
+      const commit = outdated ? c.original_commit_id : c.commit_id;
+      const seq = revOf(commit);
       const side = c.side === "LEFT" ? "base" : "head";
+      const lines = c.subject_type === "file" || !line ? null : ([Math.min(start!, line), line] as [number, number]);
       try {
-        threadId = await newThread(review, seq, at, c.subject_type === "file" || !line ? { path: c.path, side } : { path: c.path, side, lineStart: Math.min(start!, line), lineEnd: line });
+        // a commit the review has no revision of (an earlier push): anchored in that commit's version of the file
+        threadId = (seq === null && lines ? await threadAtCommit(review, latest, at, commit, c.path, side, lines) : null) ??
+          (await newThread(review, seq ?? latest, at, lines ? { path: c.path, side, lineStart: lines[0], lineEnd: lines[1] } : { path: c.path, side }));
       } catch {
         // not in this review's change set (e.g. a stacked PR's base moved): keep it, naming where it was
         threadId = await newThread(review, latest, at, {});
@@ -241,7 +325,7 @@ async function doImport(review: ReviewRow, data: GhComments): Promise<{ added: n
 }
 
 /** Run `fn` after the review's earlier imports and posts (so a sync cannot import a reply being posted twice). */
-function locked<T>(reviewId: number, fn: () => Promise<T> | T): Promise<T> {
+export function locked<T>(reviewId: number, fn: () => Promise<T> | T): Promise<T> {
   const prev = locks.get(reviewId) ?? Promise.resolve();
   const next = prev.catch(() => {}).then(fn);
   locks.set(reviewId, next);
@@ -252,9 +336,14 @@ function locked<T>(reviewId: number, fn: () => Promise<T> | T): Promise<T> {
  * Where a reply to this thread goes on GitHub: inline threads get a reply in the GitHub thread; conversation threads
  * (GitHub has no threading there) get a PR comment, which starts with a quote of the comment it answers.
  */
-function replyTarget(review: ReviewRow, threadId: number): { path: string; inline: boolean; quote: string } {
+export function replyTarget(review: ReviewRow, threadId: number): { path: string; inline: boolean; quote: string } {
   if (!review.gh_slug || !review.pr_number) throw new HttpError(400, "This review has no pull request on GitHub");
-  const rows = q<{ gh_kind: string; gh_id: number; comment_id: number }>("select gh_kind, gh_id, comment_id from github_comments where review_id = ? and thread_id = ? order by comment_id", review.id, threadId);
+  // oldest first: an inline thread's first comment is the one GitHub takes replies to (not a reply to it)
+  const rows = q<{ gh_kind: string; gh_id: number; comment_id: number }>(
+    "select g.gh_kind, g.gh_id, g.comment_id from github_comments g join comments c on c.id = g.comment_id where g.review_id = ? and g.thread_id = ? order by c.created_at, c.id",
+    review.id,
+    threadId,
+  );
   if (!rows.length) throw new HttpError(400, "This thread did not come from GitHub");
   const root = rows.find((r) => r.gh_kind === "review_comment");
   const base = `repos/${review.gh_slug}`;
@@ -272,7 +361,7 @@ function replyTarget(review: ReviewRow, threadId: number): { path: string; inlin
 /** GitHub's limit on a comment's length. */
 const MAX_BODY = 65536;
 
-function checkReply(text: string) {
+export function checkReply(text: string) {
   if (!text.trim()) throw new HttpError(400, "empty reply");
   if (text.length > MAX_BODY) throw new HttpError(400, `The reply is ${text.length} characters; GitHub takes ${MAX_BODY} at most.`);
   if (mentionedAgents(text).length || mentionsSession(unquoted(text)))

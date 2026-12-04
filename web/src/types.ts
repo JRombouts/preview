@@ -113,6 +113,10 @@ export interface Comment {
   created_at: number;
   /** imported from GitHub: the comment there */
   url?: string | null;
+  /** the reviewer's comment in their GitHub review: "pending" (not submitted yet) or "posted" (submitted, being matched) */
+  gh_pending?: "pending" | "posted" | null;
+  /** why it could not be posted the last time the review was submitted */
+  gh_error?: string | null;
 }
 
 export interface Thread {
@@ -216,7 +220,14 @@ export interface TurnDetailInfo extends TurnInfo {
 
 export interface SessionsInfo {
   branch: string | null;
-  prefs: { author?: "auto" | "fork" | "digest" | "off"; ghLogin?: string; ghNoReply?: number[] };
+  prefs: {
+    author?: "auto" | "fork" | "digest" | "off";
+    ghLogin?: string;
+    ghNoReply?: number[];
+    /** the reviewer's comments go into their GitHub review (unset: by whose PR it is) */
+    ghReviewMode?: boolean;
+    ghReviewDraft?: { body: string; event: "COMMENT" | "APPROVE" | "REQUEST_CHANGES" } | null;
+  };
   sessions: SessionInfo[];
   turns: TurnInfo[];
   candidates: { sid: string; cwd: string | null; mtimeMs: number; size: number; state: string }[];
