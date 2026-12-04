@@ -38,3 +38,34 @@ test("review agents can't message the developer's sessions, schedule or trigger 
   const tools = read[read.indexOf("--tools") + 1].split(",");
   assert.ok(AGENT_DENIED_TOOLS.every((t) => !tools.includes(t)));
 });
+
+test("in someone else's checkout, cloned from GitHub, claude runs without the project's own configuration", async () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "review-agents-untrusted-"));
+  const fake = path.join(tmp, "claude");
+  writeFileSync(
+    fake,
+    `#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify({ type: "result", result: JSON.stringify(process.argv.slice(2)) }) + "\\n");\n`,
+  );
+  chmodSync(fake, 0o755);
+  const argsFor = async (untrusted: boolean) =>
+    JSON.parse(
+      (
+        await runAgent({
+          agent: { id: "claude", label: "Claude", type: "claude-cli", command: fake },
+          mode: "read",
+          cwd: tmp,
+          prompt: "hi",
+          untrusted,
+          onActivity: () => {},
+          signal: new AbortController().signal,
+        })
+      ).text,
+    ) as string[];
+  const args = await argsFor(true);
+  // only the user's settings (no project hooks, env, permissions), no MCP servers, no hooks
+  assert.equal(args[args.indexOf("--setting-sources") + 1], "user");
+  assert.ok(args.includes("--strict-mcp-config"));
+  assert.equal(args[args.indexOf("--mcp-config") + 1], '{"mcpServers":{}}');
+  assert.deepEqual(JSON.parse(args[args.indexOf("--settings") + 1]), { disableAllHooks: true });
+  assert.ok(!(await argsFor(false)).includes("--setting-sources"), "the user's own checkout: their configuration applies");
+});

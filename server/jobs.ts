@@ -241,6 +241,8 @@ async function runJob(id: number, mode: AgentMode) {
         forkFrom: brief?.fork?.sid ?? null,
         addDirs: transcriptDirs,
         scratchDir,
+        // preview's own clones of GitHub code: not the user's configuration
+        untrusted: review.source === "github",
         onActivity,
         signal: ctrl.signal,
       });
