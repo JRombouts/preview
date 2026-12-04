@@ -18,8 +18,11 @@
     "test": "node --import tsx --test --test-reporter=spec test/*.test.ts",
     "test:e2e": "node --import tsx --test --test-reporter=spec test/e2e/*.test.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "oxlint web/src",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "knip": "knip",
-    "check": "npm run typecheck && npm run knip && npm test"
+    "check": "npm run typecheck && npm run lint && npm run format:check && npm run knip && npm test"
   },
   "engines": {
     "node": ">=22.13"
@@ -41,7 +44,9 @@
     "knip": "^6.51.1",
     "marked": "^18.3.0",
     "mermaid": "^12.3.0",
+    "oxlint": "^1.96.0",
     "playwright-core": "^1.65.1",
+    "prettier": "^3.10.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "shiki": "^4.6.0",

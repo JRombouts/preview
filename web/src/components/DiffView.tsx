@@ -451,6 +451,8 @@ export function DiffView() {
     if (!scrollTo) return;
     const i = flat.index.get(scrollTo.key);
     if (i !== undefined) virt.scrollToIndex(i, { align: scrollTo.align ?? "center" });
+    // once per request: rows changing afterwards must not scroll again
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scrollTo]);
 
   const sel = useMemo(() => {

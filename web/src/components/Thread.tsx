@@ -382,6 +382,8 @@ export function ThreadView({ thread, compact = false, where: place }: { thread: 
       cancelAnimationFrame(raf);
       clearTimeout(settle);
     };
+    // once per "Go to" (its nonce), not again when the thread re-renders
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus?.nonce]);
   useEffect(() => {
     if (!flash) return;

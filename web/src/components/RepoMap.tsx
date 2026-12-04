@@ -227,6 +227,8 @@ export function RepoMap() {
   }, [reviewId, rev, pathsKey]);
   useEffect(() => setZoom(""), [reviewId]);
 
+  // the box appears once the map is loaded: measure it from then on
+  const loaded = info !== null;
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -234,7 +236,7 @@ export function RepoMap() {
     ro.observe(el);
     setW(Math.floor(el.clientWidth));
     return () => ro.disconnect();
-  }, [info === null]);
+  }, [loaded]);
 
   // marking lines replaces `files`: rebuild the map only when what it shows changed
   const filesRef = useRef(files);

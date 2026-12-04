@@ -54,6 +54,8 @@ export function CommandPalette() {
       setSel(0);
       input.current?.focus();
     }
+    // the query is taken once, on opening: typing afterwards must not reset it
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [palette.open, palette.mode]);
 
   const target = useMemo(() => (palette.open && palette.mode === "explain" ? actionTarget().comment : null), [palette.open, palette.mode]);

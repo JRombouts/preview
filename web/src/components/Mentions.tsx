@@ -31,7 +31,7 @@ export function useMentions(o: {
     el.focus();
     el.setSelectionRange(caret.current, caret.current);
     caret.current = null;
-  }, [o.text]);
+  }, [o.text, o.ta]);
 
   // the word being typed after an @, up to the caret
   const pos = o.ta.current?.selectionStart ?? o.text.length;
