@@ -377,3 +377,48 @@ test("agents on a PR are told to write a draft for the reviewer's GitHub review,
   p = (await J.buildPrompt(review, 1, t, agent, "read" as never, { followUp: true })).prompt;
   assert.match(p, /<!-- github-draft -->/, "follow-ups too");
 });
+
+test("@mention suggestions: the PR's author, then its commenters, then GitHub's mentionable users; no bots, not the reviewer", async () => {
+  const dir = repo("mentions");
+  writeFileSync(path.join(dir, "src/a.ts"), lines(20).replace("const v5 = 5;", "const v5 = 50;"));
+  sh(dir, "commit", "-qam", "change");
+  let review = await R.createReview({ repoPath: dir, base: "main" });
+  DB.exec("update reviews set gh_slug = 'o/mentions', pr_number = 4, prefs = ?, pr_status = ? where id = ?", JSON.stringify({ ghLogin: "me-login" }), JSON.stringify({ state: "OPEN", prHead: "x", author: "teammate" }), review.id);
+  review = R.getReview(review.id);
+  const t = await R.createThread(review, null, {});
+  for (const a of ["github:carol", "github:ci[bot]", "github:me-login"]) R.addComment(t.id, a, "hi");
+  const U = await import("../server/ghusers.ts");
+  const names = (us: { login: string; why: string | null }[]) => us.map((u) => `${u.login}${u.why ? ` (${u.why})` : ""}`);
+
+  // gh unavailable: the people on the PR still come up
+  process.env.PREVIEW_GH = "/bin/false";
+  assert.deepEqual(names(await U.githubUsers(review, "")), ["teammate (author)", "carol (commented)"]);
+
+  const log = path.join(tmp, "mentions-gh.log");
+  const fake = path.join(tmp, "mentions-gh.mjs");
+  writeFileSync(
+    fake,
+    `#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+const args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + "\\n");
+const q = (args.find((a) => a.startsWith("q=")) ?? "q=").slice(2);
+const all = [{ login: "teammate", name: "Tea Mate" }, { login: "tedd", name: "Ted Dee" }, { login: "me-login", name: "Me" }, { login: "dependabot[bot]", name: null }, { login: "zed", name: "Teo Zed" }];
+const nodes = all.filter((u) => u.login.startsWith(q) || (u.name ?? "").toLowerCase().split(" ").some((w) => w.startsWith(q)));
+process.stdout.write(JSON.stringify({ data: { repository: { mentionableUsers: { nodes } } } }));
+`,
+    { mode: 0o755 },
+  );
+  process.env.PREVIEW_GH = fake;
+  assert.deepEqual(names(await U.githubUsers(review, "te")), ["teammate (author)", "tedd", "zed"], "by login or by a word of the name");
+  assert.equal((await U.githubUsers(review, "te"))[0].name, "Tea Mate", "GitHub's name for someone on the PR");
+  assert.deepEqual(names(await U.githubUsers(review, "c")), ["carol (commented)"]);
+  const calls = readFileSync(log, "utf8").trim().split("\n").length;
+  await U.githubUsers(review, "te");
+  assert.equal(readFileSync(log, "utf8").trim().split("\n").length, calls, "asked GitHub once per prefix (cached)");
+
+  const app = (await import("../server/app.ts")).createApp();
+  const res = await app.request(`/api/reviews/${review.id}/github-users?q=%40ted`, { headers: { host: "localhost:4317" } });
+  assert.deepEqual(names(((await res.json()) as { users: { login: string; why: string | null }[] }).users), ["tedd"]);
+  delete process.env.PREVIEW_GH;
+});

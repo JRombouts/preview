@@ -6,6 +6,7 @@ import { api } from "../api";
 import { getState, loadThreads, setCommentPending, setGithubReviewMode, setState, toast, useReviewMode, useStore } from "../store";
 import { gotoFile } from "../nav";
 import { Markdown } from "./Markdown";
+import { useMentions } from "./Mentions";
 import type { Plan, PlanItem, ReviewEvent, SubmitResult } from "../../../server/ghreview";
 
 /** How many of the reviewer's comments wait in their GitHub review. */
@@ -52,6 +53,7 @@ export function GithubReviewDialog() {
   const [done, setDone] = useState<SubmitResult | null>(null);
   const saveTimer = useRef<number | null>(null);
   const loaded = useRef(false);
+  const summary = useRef<HTMLTextAreaElement>(null);
   const [reload, setReload] = useState(0);
 
   // the plan follows the pending comments (added, removed, edited)
@@ -90,6 +92,17 @@ export function GithubReviewDialog() {
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => reviewId && void api.setPrefs(reviewId, { ghReviewDraft: { body: b, event: e } }).catch(() => null), 500);
   };
+
+  // @mentions in the summary: people on GitHub (no agents: it goes to GitHub only)
+  const mentions = useMentions({
+    text: body ?? "",
+    setText: (v) => {
+      setBody(v);
+      saveDraft(v, event);
+    },
+    ta: summary,
+    agents: [],
+  });
 
   if (!open || !review) return null;
   const close = () => setState({ ghReview: false });
@@ -208,22 +221,28 @@ export function GithubReviewDialog() {
                     </div>
                   ))}
                 </div>
-                <textarea
-                  className="gh-summary"
-                  rows={4}
-                  value={text}
-                  placeholder="Leave a comment (the review's summary; optional)"
-                  onChange={(e) => {
-                    setBody(e.target.value);
-                    saveDraft(e.target.value, event);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                      e.preventDefault();
-                      void submit();
-                    }
-                  }}
-                />
+                <div className="gh-summary-box">
+                  <textarea
+                    ref={summary}
+                    className="gh-summary"
+                    rows={4}
+                    value={text}
+                    placeholder="Leave a comment (the review's summary; optional; @ to mention someone)"
+                    onChange={(e) => {
+                      setBody(e.target.value);
+                      saveDraft(e.target.value, event);
+                      mentions.reset();
+                    }}
+                    onKeyDown={(e) => {
+                      if (mentions.onKeyDown(e)) return;
+                      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                        e.preventDefault();
+                        void submit();
+                      }
+                    }}
+                  />
+                  {mentions.menu}
+                </div>
                 <div className="gh-events">
                   {EVENTS.map((x) => {
                     const off = own && x.id !== "COMMENT";

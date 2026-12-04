@@ -1050,6 +1050,9 @@ a.gh-tag:hover {
   background: var(--accent-bg);
   color: var(--accent);
 }
+.gh-summary-box {
+  position: relative;
+}
 .gh-summary {
   width: 100%;
   resize: vertical;

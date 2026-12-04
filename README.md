@@ -190,7 +190,8 @@ lines, or on code that has changed since, goes on the file and quotes the code. 
 and change-set comments go to the PR's conversation. Before you submit, you can edit a pending comment or take it
 out of the review (it stays here). A comment that mentions `@claude` or `@session` stays here, so it never pings
 anyone on GitHub. Untick **into your GitHub review** to keep a comment here, or use **Add to your GitHub review**
-on one you wrote earlier. On your own PRs, comments go to your session as before; the review dialog can switch
+on one you wrote earlier. Type `@` to mention someone: the PR's author and the people who commented on it come
+first, then GitHub's own suggestions for the repository (in comments and in the review's summary). On your own PRs, comments go to your session as before; the review dialog can switch
 that for a review.
 
 **Comments written by an agent.** Agents never post on GitHub. Ask `@claude` for a comment for GitHub and its

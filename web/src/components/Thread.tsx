@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Markdown } from "./Markdown";
+import { useMentions } from "./Mentions";
 import {
   ComposerTarget,
   deliveredToTarget,
@@ -595,7 +596,6 @@ export function Composer({
   const offerReview = (review ?? reviewMode) && !github;
   const [intoReview, setIntoReview] = useState(reviewDefault);
   const [busy, setBusy] = useState(false);
-  const [mentionIdx, setMentionIdx] = useState(0);
   const ta = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     const el = ta.current;
@@ -604,15 +604,8 @@ export function Composer({
     el.setSelectionRange(el.value.length, el.value.length);
   }, []);
 
-  const mention = useMemo(() => {
-    const el = ta.current;
-    const pos = el?.selectionStart ?? text.length;
-    const m = /(^|\s)@([\w.-]*)$/.exec(text.slice(0, pos));
-    if (!m) return null;
-    const q = m[2].toLowerCase();
-    const list = agents.filter((a) => a.id.toLowerCase().startsWith(q) || a.label.toLowerCase().startsWith(q));
-    return list.length ? { q, list, start: pos - m[2].length } : null;
-  }, [text, agents]);
+  // @agents, @session, and on a PR the people on GitHub
+  const mentions = useMentions({ text, setText, ta, agents, chip: (a) => <AgentChip id={a.id} agents={agents} /> });
 
   // quoted lines are someone else's words: they mention no one (as on the server)
   const own = text
@@ -637,13 +630,6 @@ export function Composer({
     }
   };
 
-  const insertMention = (id: string) => {
-    if (!mention) return;
-    const pos = ta.current?.selectionStart ?? text.length;
-    const next = text.slice(0, mention.start) + id + " " + text.slice(pos);
-    setText(next);
-    setTimeout(() => ta.current?.focus(), 0);
-  };
 
   const label = target?.path ? `${target.path}${target.lineStart ? `:${target.lineStart}${target.lineEnd !== target.lineStart ? "-" + target.lineEnd : ""}` : ""}${target.side === "base" ? " (old)" : ""}` : null;
 
@@ -658,19 +644,10 @@ export function Composer({
         placeholder={`Comment… mention ${agents.map((a) => "@" + a.id).join(", ")} to ask an agent to answer or change the code`}
         onChange={(e) => {
           setText(e.target.value);
-          setMentionIdx(0);
+          mentions.reset();
         }}
         onKeyDown={(e) => {
-          if (mention && (e.key === "Tab" || (e.key === "Enter" && !e.metaKey && !e.ctrlKey))) {
-            e.preventDefault();
-            insertMention(mention.list[mentionIdx % mention.list.length].id);
-            return;
-          }
-          if (mention && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
-            e.preventDefault();
-            setMentionIdx((i) => i + (e.key === "ArrowDown" ? 1 : mention.list.length - 1));
-            return;
-          }
+          if (mentions.onKeyDown(e)) return;
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
             e.preventDefault();
             void submit();
@@ -683,15 +660,7 @@ export function Composer({
           }
         }}
       />
-      {mention && (
-        <div className="mentions">
-          {mention.list.map((a, i) => (
-            <div key={a.id} className={`mention ${i === mentionIdx % mention.list.length ? "sel" : ""}`} onMouseDown={(e) => (e.preventDefault(), insertMention(a.id))}>
-              <AgentChip id={a.id} agents={agents} /> <span className="muted">{a.label}{a.model ? ` · ${a.model}` : ""}{!a.available ? " · not installed" : ""}</span>
-            </div>
-          ))}
-        </div>
-      )}
+      {mentions.menu}
       <div className="composer-foot">
         {mentioned.length > 0 && mentioned.some((a) => a.canEdit) && (
           <label className="small" title="When unchecked, agents only answer and never touch files">

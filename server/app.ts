@@ -37,6 +37,7 @@ import { reviewUrl } from "./links.ts";
 import { exec, q1, tx } from "./db.ts";
 import { checkReply } from "./ghcomments.ts";
 import { REVIEW_EVENTS, editPending, githubReviewPlan, setPending, submitGithubReview, type ReviewEvent } from "./ghreview.ts";
+import { githubUsers } from "./ghusers.ts";
 import { provenanceFor, reviewPrefs, sessionsDTO, setReviewPrefs, setSessionState, turnDetail } from "./authoring.ts";
 import { invalidateReviewSessions } from "./provenance.ts";
 import { repoMap } from "./repomap.ts";
@@ -386,6 +387,10 @@ export function createApp(opts: AppOptions = {}) {
     return c.json({ ok: true });
   });
   // ---- the reviewer's GitHub review: pending comments, then one submission ---------------------------
+  // @mention suggestions: the people on the PR, then GitHub's for the repository
+  app.get("/api/reviews/:id/github-users", async (c) =>
+    c.json({ users: await githubUsers(getReview(Number(c.req.param("id"))), (c.req.query("q") ?? "").replace(/^@/, "").slice(0, 39)) }),
+  );
   app.get("/api/reviews/:id/github-review", async (c) => c.json(await githubReviewPlan(getReview(Number(c.req.param("id"))))));
   app.post("/api/reviews/:id/github-review", async (c) => {
     const r = getReview(Number(c.req.param("id")));

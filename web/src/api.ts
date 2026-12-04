@@ -1,5 +1,6 @@
 import type { Agent, Attr, RepoMapInfo, FileDetail, FileEntry, Job, ProvRange, Review, Revision, SessionsInfo, Template, Thread, TurnDetailInfo } from "./types";
 import type { Plan as GithubReviewPlan, ReviewEvent, SeenItem, SubmitResult as GithubReviewResult } from "../../server/ghreview";
+import type { GhUserHit } from "../../server/ghusers";
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
@@ -69,6 +70,7 @@ export const api = {
     prefs: { author?: string; ghNoReply?: { thread: number; on: boolean }; ghReviewMode?: boolean | null; ghReviewDraft?: { body: string; event: ReviewEvent } },
   ) => req("POST", `/api/reviews/${id}/prefs`, prefs),
   githubReview: (id: number) => req<GithubReviewPlan>("GET", `/api/reviews/${id}/github-review`),
+  githubUsers: (id: number, q: string) => req<{ users: GhUserHit[] }>("GET", `/api/reviews/${id}/github-users?q=${encodeURIComponent(q)}`),
   submitGithubReview: (id: number, b: { event: ReviewEvent; body: string; prHead: string | null; expected: SeenItem[] }) =>
     req<GithubReviewResult>("POST", `/api/reviews/${id}/github-review`, b),
   setCommentPending: (cid: number, on: boolean) => req("PUT", `/api/comments/${cid}/github-review`, { on }),
