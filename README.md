@@ -136,11 +136,11 @@ say which request produced each line.
 | `u` / `⇧U` | next / previous change that still needs review |
 | `h` | focus mode: hide everything you've already reviewed |
 | `n` / `p` | next / previous file · `t` or `⌘P` go to file · `z` center the cursor line |
-| `f` / `⇧F` | guided tour: next / previous stop (Esc ends it) |
 | `m` / `⇧M` | next / previous thread that needs you: to decide, your session's answers to check, GitHub replies to post (`⇧N` / `⇧P`: every thread) |
 | `c` | comment · `a` ask the default agent · `e` explain / diagram / benchmark · `⇧E` explain the whole change |
 | `w` | hide whitespace-only changes · `x` collapse file · `⇧X` full file context · `Enter` expand gap |
 | `d` | Markdown files rendered (their changes marked) or as source |
+| `f` / `⇧F` | guided tour: next / previous stop (Esc ends it) |
 | `v` | compare revisions (interdiff) · `⇧V` what changed in the last revision · `.` load latest revision |
 | `s` | why is this line here? Opens the session turn that wrote it and highlights that turn's lines (`Esc` clears) |
 | `⇧O` | turn chips on the lines: full labels → short (`T26`) → hidden; the gutter stripe stays (also the `T26 · …` button in the top bar) |

@@ -228,7 +228,7 @@ const posts = () =>
     .filter((c) => c.args.slice(0, 3).join(" ") === "api -X POST");
 
 test(
-  "a colleague's pull request: their comment is there; a comment with an @mention goes into the review; a guided tour steps through its stops; Markdown renders; the review is submitted",
+  "a colleague's pull request: their comment is there; a comment with an @mention goes into the review; Markdown renders; the review is submitted",
   { timeout: 120_000 },
   async () => {
     const { page, errors } = await open();
@@ -255,6 +255,18 @@ test(
     await page.locator(".tag.pending").first().waitFor();
     await page.locator(".topbar button", { hasText: "Finish your review (1)" }).waitFor();
     assert.equal(posts().length, 0, "nothing goes to GitHub before the review is submitted");
+
+    // the guide, rendered, with the change marked
+    await page
+      .locator(".tree *", { hasText: /^guide\.md$/ })
+      .last()
+      .click();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("d");
+    await page.locator(".mdrow.md-mod").first().waitFor();
+    assert.match((await page.locator(".mdrow.md-mod").first().textContent()) ?? "", /discount code/);
+    await page.keyboard.press("d");
+    await page.locator(".line").first().waitFor();
 
     // a guided tour from an agent: start it, its first stop's lines are selected, F goes on, Esc ends it
     const tour = [
@@ -285,18 +297,6 @@ test(
     await page.locator(".line.cursor", { hasText: "minus their discount code" }).waitFor();
     await page.keyboard.press("Escape");
     await page.locator(".tour-bar").waitFor({ state: "detached" });
-
-    // the guide, rendered, with the change marked
-    await page
-      .locator(".tree *", { hasText: /^guide\.md$/ })
-      .last()
-      .click();
-    await page.keyboard.press("Escape");
-    await page.keyboard.press("d");
-    await page.locator(".mdrow.md-mod").first().waitFor();
-    assert.match((await page.locator(".mdrow.md-mod").first().textContent()) ?? "", /discount code/);
-    await page.keyboard.press("d");
-    await page.locator(".line").first().waitFor();
 
     // the review: what will be posted, then approve
     await page.locator(".topbar button", { hasText: "Finish your review" }).click();
