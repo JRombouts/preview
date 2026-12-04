@@ -16,6 +16,7 @@
     "build": "vite build",
     "start": "tsx server/main.ts",
     "test": "node --import tsx --test --test-reporter=spec test/*.test.ts",
+    "test:e2e": "node --import tsx --test --test-reporter=spec test/e2e/*.test.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "knip": "knip",
     "check": "npm run typecheck && npm run knip && npm test"

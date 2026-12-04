@@ -35,3 +35,19 @@ jobs:
         env:
           # the tests bring their own stand-in for `gh`; anything else that tries it gets an error, not GitHub
           PREVIEW_GH: /bin/false
+
+  e2e:
+    name: Browser smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+      # builds the UI the test serves
+      - run: npm ci
+      - run: npx playwright-core install --with-deps --only-shell chromium
+      - run: npm run test:e2e
+        env:
+          PREVIEW_GH: /bin/false

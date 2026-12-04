@@ -12,9 +12,13 @@ npm run check       # typecheck + knip (unused files, exports, dependencies) + t
 npm test            # node:test, test/*.test.ts (a few seconds)
 npm run typecheck   # tsc, strict, unused locals and parameters are errors
 npm run knip        # dead code: an export nobody imports is an error (drop the `export`, or the code)
+npm run test:e2e    # a smoke test in a headless browser (test/e2e/): needs the built UI and Chromium
 ```
 
-Run `npm run check` before you push. CI runs it on Node 22 (the oldest supported) and 24.
+Run `npm run check` before you push, and `npm run test:e2e` after UI changes. CI runs `check` on Node 22 (the
+oldest supported) and 24, and the smoke test. The smoke test needs `npx playwright-core install --only-shell
+chromium` once (or `PREVIEW_E2E_BROWSER=<path to a Chromium executable>`). When you change a flow it drives, change
+the test with it.
 
 ## Rules
 
@@ -43,4 +47,4 @@ PREVIEW_POLL_MS=2000000000 PREVIEW_GH_POLL_MS=2000000000 node bin/preview.js ser
 ```
 
 Stop it by its process id (`ss -ltnp | grep 4399`), not with `pkill -f`, which can hit another preview server.
-`playwright-core` is a dev dependency for driving the UI in a headless browser.
+`test/e2e/smoke.test.ts` shows how to drive the UI with `playwright-core` against a stand-in GitHub.
