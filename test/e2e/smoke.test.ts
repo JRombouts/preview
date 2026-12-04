@@ -228,7 +228,7 @@ const posts = () =>
     .filter((c) => c.args.slice(0, 3).join(" ") === "api -X POST");
 
 test(
-  "a colleague's pull request: their comment is there; a comment with an @mention goes into the review; Markdown renders; the review is submitted",
+  "a colleague's pull request: their comment is there; a comment with an @mention goes into the review; search finds code; Markdown renders; the review is submitted",
   { timeout: 120_000 },
   async () => {
     const { page, errors } = await open();
@@ -255,6 +255,16 @@ test(
     await page.locator(".tag.pending").first().waitFor();
     await page.locator(".topbar button", { hasText: "Finish your review (1)" }).waitFor();
     assert.equal(posts().length, 0, "nothing goes to GitHub before the review is submitted");
+
+    // search: `/`, a word, Enter goes to that line
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("/");
+    const search = page.locator(".palette input");
+    await search.pressSequentially("gross");
+    await page.locator(".pitem", { hasText: "gross =" }).first().waitFor();
+    assert.equal(((await page.locator(".palette .psection").first().textContent()) ?? "").trim(), "src/cart.py");
+    await search.press("Enter");
+    await page.locator(".line.cursor", { hasText: "gross =" }).waitFor();
 
     // the guide, rendered, with the change marked
     await page

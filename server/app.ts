@@ -39,6 +39,7 @@ import { exec, q1, tx } from "./db.ts";
 import { checkReply } from "./ghcomments.ts";
 import { REVIEW_EVENTS, editPending, githubReviewPlan, setPending, submitGithubReview, type ReviewEvent } from "./ghreview.ts";
 import { githubUsers } from "./ghusers.ts";
+import { searchCode } from "./search.ts";
 import { provenanceFor, reviewPrefs, sessionsDTO, setReviewPrefs, setSessionState, turnDetail } from "./authoring.ts";
 import { invalidateReviewSessions } from "./provenance.ts";
 import { repoMap } from "./repomap.ts";
@@ -204,6 +205,11 @@ export function createApp(opts: AppOptions = {}) {
   });
 
   // ---- change set ------------------------------------------------------------------------------------
+  // the code of a revision (git grep on its tree): ?q=…&rev=…&re=1 for a regular expression
+  app.get("/api/reviews/:id/search", async (c) => {
+    const r = getReview(Number(c.req.param("id")));
+    return c.json(await searchCode(r, num(c.req.query("rev")), c.req.query("q") ?? "", { regex: bool(c.req.query("re")) }));
+  });
   app.get("/api/reviews/:id/files", async (c) => {
     const r = getReview(Number(c.req.param("id")));
     const res = await fileList(r, num(c.req.query("rev")), { ws: bool(c.req.query("ws")), compare: num(c.req.query("compare")) });

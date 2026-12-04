@@ -136,6 +136,7 @@ say which request produced each line.
 | `u` / `⇧U` | next / previous change that still needs review |
 | `h` | focus mode: hide everything you've already reviewed |
 | `n` / `p` | next / previous file · `t` or `⌘P` go to file · `z` center the cursor line |
+| `/` | search the code (smart case; `/…/` for a regular expression) |
 | `m` / `⇧M` | next / previous thread that needs you: to decide, your session's answers to check, GitHub replies to post (`⇧N` / `⇧P`: every thread) |
 | `c` | comment · `a` ask the default agent · `e` explain / diagram / benchmark · `⇧E` explain the whole change |
 | `w` | hide whitespace-only changes · `x` collapse file · `⇧X` full file context · `Enter` expand gap |
@@ -210,6 +211,12 @@ included, **Source** shows the raw text, and newlines are line breaks, as on Git
 text as you; it is refused if the session changed the draft after you read it. **Edit…** posts your edited text as
 you leave it, and **Discard** drops the draft. Nothing is posted until you click. A draft written before you replied
 on GitHub is marked, so it doesn't go out as a second reply.
+
+**Search.** `/` searches the code of the revision on screen (`git grep` on its tree, not whatever your checkout holds
+now). It finds fixed strings, case-insensitively unless you type a capital; wrap the query in slashes (`/^def \w+/`)
+for a regular expression. Matches are grouped by file, and Enter goes to the line, opening collapsed unchanged lines
+if it is in one. Matches in files outside the change set are listed last, for reference. Text selected on the page
+is the starting query.
 
 **Markdown, rendered.** Press `d` (or **Rendered** in a Markdown file's header) to read `.md` files as formatted
 documents instead of source; the choice is remembered. Each paragraph, heading, list, table or code block is one

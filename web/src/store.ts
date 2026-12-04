@@ -52,7 +52,7 @@ export interface State {
   sidebarWidth: number;
   panelWidth: number;
   panel: "overview" | "threads" | "activity" | "session" | null;
-  palette: { open: boolean; mode: "all" | "files" | "explain" | "compare" | "agent"; query: string };
+  palette: { open: boolean; mode: "all" | "files" | "explain" | "compare" | "agent" | "search"; query: string };
   help: boolean;
   /** the "Finish your review" dialog (the reviewer's review on GitHub) is open */
   ghReview: boolean;

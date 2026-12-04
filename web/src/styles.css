@@ -1432,6 +1432,20 @@ pre.mermaid-error {
   text-overflow: ellipsis;
   max-width: 60%;
 }
+.ptitle.code {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  white-space: pre;
+}
+.ptitle mark {
+  background: var(--accent-bg);
+  color: var(--accent);
+  border-radius: 2px;
+}
+.pitem.muted {
+  opacity: 0.6;
+  cursor: default;
+}
 .psub {
   font-size: 12px;
   white-space: nowrap;

@@ -15,6 +15,7 @@ import type {
 } from "./types";
 import type { Plan as GithubReviewPlan, ReviewEvent, SeenItem, SubmitResult as GithubReviewResult } from "../../server/ghreview";
 import type { GhUserHit } from "../../server/ghusers";
+import type { SearchResult } from "../../server/search";
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
@@ -117,6 +118,8 @@ export const api = {
     },
   ) => req("POST", `/api/reviews/${id}/prefs`, prefs),
   githubReview: (id: number) => req<GithubReviewPlan>("GET", `/api/reviews/${id}/github-review`),
+  search: (id: number, rev: number, q: string, regex: boolean) =>
+    req<SearchResult>("GET", `/api/reviews/${id}/search?rev=${rev}&q=${encodeURIComponent(q)}${regex ? "&re=1" : ""}`),
   githubUsers: (id: number, q: string) => req<{ users: GhUserHit[] }>("GET", `/api/reviews/${id}/github-users?q=${encodeURIComponent(q)}`),
   submitGithubReview: (id: number, b: { event: ReviewEvent; body: string; prHead: string | null; expected: SeenItem[] }) =>
     req<GithubReviewResult>("POST", `/api/reviews/${id}/github-review`, b),
