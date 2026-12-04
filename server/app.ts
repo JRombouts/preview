@@ -21,6 +21,7 @@ import {
   fileList,
   getReview,
   getThread,
+  hasPr,
   listReviews,
   overallProgress,
   revisions,
@@ -33,7 +34,9 @@ import {
   threadsFor,
 } from "./reviews.ts";
 import { reviewUrl } from "./links.ts";
-import { exec } from "./db.ts";
+import { exec, q1, tx } from "./db.ts";
+import { checkReply } from "./ghcomments.ts";
+import { REVIEW_EVENTS, editPending, githubReviewPlan, setPending, submitGithubReview, type ReviewEvent } from "./ghreview.ts";
 import { provenanceFor, reviewPrefs, sessionsDTO, setReviewPrefs, setSessionState, turnDetail } from "./authoring.ts";
 import { invalidateReviewSessions } from "./provenance.ts";
 import { repoMap } from "./repomap.ts";
@@ -228,6 +231,11 @@ export function createApp(opts: AppOptions = {}) {
       else ids.delete(b.ghNoReply.thread);
       patch.ghNoReply = [...ids];
     }
+    if (typeof b.ghReviewMode === "boolean" || b.ghReviewMode === null) patch.ghReviewMode = b.ghReviewMode ?? undefined;
+    if (b.ghReviewDraft && typeof b.ghReviewDraft === "object") {
+      const event = REVIEW_EVENTS.includes(b.ghReviewDraft.event) ? b.ghReviewDraft.event : "COMMENT";
+      patch.ghReviewDraft = { body: String(b.ghReviewDraft.body ?? "").slice(0, 65536), event };
+    }
     const prefs = setReviewPrefs(r, patch);
     invalidateReviewSessions(r.id);
     publish({ type: "sessions", reviewId: r.id });
@@ -310,10 +318,18 @@ export function createApp(opts: AppOptions = {}) {
     const r = getReview(Number(c.req.param("id")));
     const b = await c.req.json();
     const author = typeof b.author === "string" && b.author.trim() ? b.author.trim().slice(0, 40) : "me";
+    // the reviewer's comment for their GitHub review: checked before anything is stored; never seen by an agent
+    const toReview = !!b.github_review && author === "me";
+    if (toReview && !hasPr(r)) throw new HttpError(400, "This review has no pull request on GitHub.");
+    if (toReview) checkReply(String(b.body ?? ""));
     const t = await createThread(r, b.rev ?? null, b);
-    const comment = addComment(t.id, author, String(b.body ?? ""));
+    const comment = tx(() => {
+      const cm = addComment(t.id, author, String(b.body ?? ""));
+      if (toReview) setPending(r, cm.id, true);
+      return cm;
+    });
     // Only human comments dispatch @mentions (agents talking to agents could loop).
-    const jobs = author === "me" ? dispatchMentions(r, t, comment, b.mode) : [];
+    const jobs = author === "me" && !toReview ? dispatchMentions(r, t, comment, b.mode) : [];
     publish({ type: "thread", reviewId: r.id, threadId: t.id });
     return c.json({ thread: t, comment, jobs });
   });
@@ -328,9 +344,15 @@ export function createApp(opts: AppOptions = {}) {
       const comment = await postGithubReply(r, t.id, String(b.body ?? ""), { verbatim: !!b.verbatim, replacesDraft });
       return c.json({ comment, jobs: [] });
     }
+    const toReview = !!b.github_review && author === "me";
+    if (toReview) checkReply(String(b.body ?? ""));
     // `resolve` from anyone but the reviewer is ignored (older MCP servers still send it)
-    const comment = replyInThread(t, author, String(b.body ?? ""), !!b.resolve);
-    const jobs = author === "me" ? dispatchMentions(r, t, comment, b.mode) : [];
+    const comment = tx(() => {
+      const cm = replyInThread(t, author, String(b.body ?? ""), !!b.resolve);
+      if (toReview) setPending(r, cm.id, true);
+      return cm;
+    });
+    const jobs = author === "me" && !toReview ? dispatchMentions(r, t, comment, b.mode) : [];
     publish({ type: "thread", reviewId: r.id, threadId: t.id });
     return c.json({ comment, jobs });
   });
@@ -363,6 +385,32 @@ export function createApp(opts: AppOptions = {}) {
     discardGithubDraft(getReview(t.review_id), t.id);
     return c.json({ ok: true });
   });
+  // ---- the reviewer's GitHub review: pending comments, then one submission ---------------------------
+  app.get("/api/reviews/:id/github-review", async (c) => c.json(await githubReviewPlan(getReview(Number(c.req.param("id"))))));
+  app.post("/api/reviews/:id/github-review", async (c) => {
+    const r = getReview(Number(c.req.param("id")));
+    const b = await c.req.json();
+    // the plan the reviewer saw (GET …/github-review: prHead and each item): only exactly that goes out
+    if (!Array.isArray(b.expected) || !b.expected.every((i: unknown) => i && typeof i === "object" && Number.isInteger((i as { comment_id?: unknown }).comment_id)))
+      throw new HttpError(400, "expected: the plan's items as you saw them");
+    const prHead = typeof b.prHead === "string" ? b.prHead : null;
+    return c.json(await submitGithubReview(r, { event: b.event as ReviewEvent, body: String(b.body ?? ""), prHead, expected: b.expected }));
+  });
+  app.put("/api/comments/:cid/github-review", async (c) => {
+    const id = Number(c.req.param("cid"));
+    const t = getThread(Number(q1<{ thread_id: number }>("select thread_id from comments where id = ?", id)?.thread_id));
+    const b = await c.req.json();
+    setPending(getReview(t.review_id), id, !!b.on);
+    return c.json({ ok: true });
+  });
+  app.patch("/api/comments/:cid", async (c) => {
+    const id = Number(c.req.param("cid"));
+    const t = getThread(Number(q1<{ thread_id: number }>("select thread_id from comments where id = ?", id)?.thread_id));
+    const b = await c.req.json();
+    editPending(getReview(t.review_id), id, String(b.body ?? ""));
+    return c.json({ ok: true });
+  });
+
   app.patch("/api/threads/:tid", async (c) => {
     const t = getThread(Number(c.req.param("tid")));
     const b = await c.req.json();

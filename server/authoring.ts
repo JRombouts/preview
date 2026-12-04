@@ -17,6 +17,10 @@ export interface ReviewPrefs {
   ghLogin?: string;
   /** threads whose GitHub comments need no reply there (the reviewer said so) */
   ghNoReply?: number[];
+  /** the reviewer's comments go into their GitHub review (unset: yes on a colleague's PR; see githubReviewMode) */
+  ghReviewMode?: boolean;
+  /** the GitHub review's summary and verdict, as far as written */
+  ghReviewDraft?: { body: string; event: "COMMENT" | "APPROVE" | "REQUEST_CHANGES" } | null;
 }
 
 export function reviewPrefs(review: ReviewRow): ReviewPrefs {

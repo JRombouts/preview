@@ -970,6 +970,114 @@ a.gh-tag:hover {
   font-family: var(--mono);
   font-size: 12px;
 }
+/* ---- the reviewer's GitHub review ---------------------------------------------------------------------- */
+.in-review {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 4px;
+  min-width: 0;
+}
+.tag.pending {
+  background: var(--accent-bg);
+  color: var(--accent);
+  border: 1px dashed var(--accent);
+}
+.gh-review {
+  width: min(760px, calc(100vw - 32px));
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.gh-review-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.gh-review-body {
+  padding: 8px 14px 12px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.gh-review-body .psection {
+  padding: 4px 0 0;
+}
+.gh-items {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.gh-item {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  min-width: 0;
+}
+.gh-item.failed {
+  border-color: #fca5a5;
+}
+.gh-item-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+.gh-item-head .where {
+  font-family: var(--mono);
+  font-size: 12px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.gh-item-text {
+  margin-top: 4px;
+  max-height: 220px;
+  overflow: auto;
+}
+.tag.k-line {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+.gh-summary {
+  width: 100%;
+  resize: vertical;
+  font-family: var(--sans);
+}
+.gh-events {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.gh-events label {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+.gh-review-foot {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding-top: 4px;
+}
+.agent-draft .gh-draft-foot {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.agent-draft .gh-draft-foot button {
+  white-space: nowrap;
+}
 .excerpt {
   margin: 6px 12px;
   padding: 6px 8px;

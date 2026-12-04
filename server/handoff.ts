@@ -57,7 +57,8 @@ export function handoffText(body: string): string | null {
  * `agentIds`: the review tool's agents (comments addressed to them are questions for them, not for the session).
  */
 export function forSession(author: string, body: string, agentIds: string[], postedToGithub = false): string | null {
-  // a reply the reviewer posted on GitHub answers someone there: for the session only when it says @session
+  // a reply the reviewer posted on GitHub (or put in their GitHub review) answers someone there: for the session
+  // only when it says @session
   if (author === "me" && postedToGithub) return null;
   if (author === "me") {
     if (mentionsSession(body)) return body.replace(SESSION_MENTION, "$1").trim();
@@ -68,8 +69,61 @@ export function forSession(author: string, body: string, agentIds: string[], pos
   return handoffText(body);
 }
 
+const DRAFT_START = /^\s*<!--\s*github[- ]draft\s*-->\s*$/i;
+const DRAFT_END = /^\s*<!--\s*\/\s*github[- ]draft\s*-->\s*$/i;
+
+/**
+ * A review agent's draft of a comment for GitHub (agents can't post there): the text after a line
+ * `<!-- github-draft -->` (to `<!-- /github-draft -->` or the end). `before`: the rest of the reply, for the reviewer.
+ */
+export function githubDraftOf(body: string): { before: string; draft: string; after: string } | null {
+  const lines = body.split("\n");
+  const i = lines.findIndex((l) => DRAFT_START.test(l));
+  if (i < 0) return null;
+  const j = lines.findIndex((l, k) => k > i && DRAFT_END.test(l));
+  const draft = lines.slice(i + 1, j < 0 ? undefined : j).join("\n").trim();
+  if (!draft) return null;
+  return { before: lines.slice(0, i).join("\n").trim(), draft, after: j < 0 ? "" : lines.slice(j + 1).join("\n").trim() };
+}
+
+/**
+ * The part of an agent's reply meant for GitHub when it wrote no draft marker: what follows its first horizontal
+ * rule ("copy everything below the line"), else all of it. Only ever a starting point the reviewer edits.
+ */
+export function githubTextGuess(body: string): string {
+  const lines = body.split("\n");
+  let fence = false;
+  for (let i = 0; i < lines.length; i++) {
+    if (/^\s*(```|~~~)/.test(lines[i])) fence = !fence;
+    if (!fence && /^\s*([-*_])(\s*\1){2,}\s*$/.test(lines[i]) && (i === 0 || !lines[i - 1].trim())) {
+      const rest = lines.slice(i + 1).join("\n").trim();
+      if (rest) return rest;
+    }
+  }
+  return body.trim();
+}
+
 /** A GitHub review's summary ("Review done", "Approved"): context, not an item to act on by default. */
 export const isReviewSummary = (url: string | null | undefined) => /#pullrequestreview-\d+$/.test(url ?? "");
+
+/** A bot on GitHub (a code review bot such as Codex): its comments are context, not a colleague waiting for a reply. */
+export const isBotAuthor = (author: string) => author.startsWith("github:") && /\[bot\]$/.test(author);
+
+/**
+ * Whether the reviewer's comments go into their GitHub review (posted when they submit it) rather than to the
+ * developer's session: their choice for the review, else yes on a colleague's open pull request (someone else is its
+ * author), no on their own (their session wrote it). Not known whose it is yet (until the next sync): no, so a
+ * comment for the session never waits unseen in a review.
+ */
+export function githubReviewMode(o: { hasPr: boolean; prAuthor?: string | null; ghLogin?: string | null; prState?: string | null; pref?: boolean }): boolean {
+  if (!o.hasPr) return false;
+  if (typeof o.pref === "boolean") return o.pref;
+  if (o.prState === "MERGED" || o.prState === "CLOSED") return false;
+  return !!o.prAuthor && !!o.ghLogin && o.prAuthor.toLowerCase() !== o.ghLogin.toLowerCase();
+}
+
+/** The reviewer's comment goes (or went) to GitHub: posted there, or waiting in their GitHub review. */
+export const toGithub = (c: { url?: string | null; gh_pending?: string | null }) => !!c.url || !!c.gh_pending;
 
 /**
  * A colleague's comment on GitHub that has no reply there from the reviewer yet (posted from here, or written on
@@ -77,7 +131,7 @@ export const isReviewSummary = (url: string | null | undefined) => /#pullrequest
  */
 export function unansweredOnGithub(t: ThreadLike, ghLogin?: string | null): boolean {
   const own = (c: ThreadLike["comments"][number]) => (c.author === "me" && !!c.url) || (!!ghLogin && c.author === `github:${ghLogin}`);
-  const theirs = t.comments.filter((c) => c.author.startsWith("github:") && !own(c) && !isReviewSummary(c.url));
+  const theirs = t.comments.filter((c) => c.author.startsWith("github:") && !own(c) && !isReviewSummary(c.url) && !isBotAuthor(c.author));
   if (!theirs.length) return false;
   const last = Math.max(...theirs.map((c) => c.id));
   return !t.comments.some((c) => c.id > last && own(c));
@@ -86,7 +140,8 @@ export function unansweredOnGithub(t: ThreadLike, ghLogin?: string | null): bool
 export interface ThreadLike {
   id: number;
   status: string;
-  comments: { id: number; author: string; body: string; url?: string | null }[];
+  /** gh_pending: the reviewer's comment is in their GitHub review, not submitted yet ("pending"), or just submitted */
+  comments: { id: number; author: string; body: string; url?: string | null; gh_pending?: string | null }[];
 }
 
 /**
@@ -111,12 +166,12 @@ export const THREAD_STATES: ThreadState[] = ["queued", "github", "answered", "wa
  */
 export function sessionAnsweredLast(t: ThreadLike, agentIds: string[]): boolean {
   const lastSession = Math.max(0, ...t.comments.filter((c) => isSessionAuthor(c.author)).map((c) => c.id));
-  const lastItem = Math.max(0, ...t.comments.filter((c) => forSession(c.author, c.body, agentIds, !!c.url)).map((c) => c.id));
+  const lastItem = Math.max(0, ...t.comments.filter((c) => forSession(c.author, c.body, agentIds, toGithub(c))).map((c) => c.id));
   return lastSession > lastItem;
 }
 
 export function classifyThread(t: ThreadLike, agentIds: string[], delivered: number, ghLogin?: string | null): { state: ThreadState; items: number[]; undelivered: number[] } {
-  const items = t.comments.filter((c) => forSession(c.author, c.body, agentIds, !!c.url)).map((c) => c.id);
+  const items = t.comments.filter((c) => forSession(c.author, c.body, agentIds, toGithub(c))).map((c) => c.id);
   const undelivered = items.filter((id) => id > delivered);
   const res = (state: ThreadState) => ({ state, items, undelivered });
   if (t.status !== "open") return res("resolved");
@@ -124,7 +179,7 @@ export function classifyThread(t: ThreadLike, agentIds: string[], delivered: num
   const own = (a: string) => a === "me" || (!!ghLogin && a === `github:${ghLogin}`);
   const lastOwn = Math.max(0, ...t.comments.filter((c) => own(c.author)).map((c) => c.id));
   const after = t.comments.filter((c) => c.id > lastOwn);
-  if (after.some((c) => c.author.startsWith("github:") && !own(c.author) && !isReviewSummary(c.url))) return res("github");
+  if (after.some((c) => c.author.startsWith("github:") && !own(c.author) && !isReviewSummary(c.url) && !isBotAuthor(c.author))) return res("github");
   const isAgent = (a: string) => a !== "me" && !isSessionAuthor(a) && !a.startsWith("github:");
   const ids = new Set(agentIds.map((a) => a.toLowerCase()));
   const answeredBySession = sessionAnsweredLast(t, agentIds);
@@ -138,6 +193,7 @@ export function classifyThread(t: ThreadLike, agentIds: string[], delivered: num
   if (!last) return res("open");
   if (isAgent(last.author)) return res("answered");
   if (last.author === "me" && mentioned(last.body).some((m) => ids.has(m))) return res("waiting");
-  if (t.comments.every((c) => isReviewSummary(c.url) || own(c.author))) return res("info");
+  // (the reviewer's comments still pending in their GitHub review are not "information": they are open work)
+  if (t.comments.every((c) => isReviewSummary(c.url) || (own(c.author) && !c.gh_pending) || isBotAuthor(c.author))) return res("info");
   return res("open");
 }

@@ -4,6 +4,7 @@ import { useSyncExternalStore } from "react";
 import { api, fetchBlob } from "./api";
 import type { Agent, Attr, FileDetail, FileEntry, Job, ProvRange, Review, Revision, SessionsInfo, Template, Thread } from "./types";
 import type { PrStatus } from "../../server/reviews";
+import { githubReviewMode } from "../../server/handoff";
 
 export interface ComposerTarget {
   path: string | null;
@@ -53,6 +54,8 @@ export interface State {
   panel: "overview" | "threads" | "activity" | "session" | null;
   palette: { open: boolean; mode: "all" | "files" | "explain" | "compare" | "agent"; query: string };
   help: boolean;
+  /** the "Finish your review" dialog (the reviewer's review on GitHub) is open */
+  ghReview: boolean;
   toasts: Toast[];
   defaultAgent: string;
   scrollTo: { key: string; nonce: number; align?: "center" | "start" } | null;
@@ -107,6 +110,7 @@ const initial: State = {
   panel: loadPref<State["panel"]>("panel", "overview"),
   palette: { open: false, mode: "all", query: "" },
   help: false,
+  ghReview: false,
   toasts: [],
   defaultAgent: loadPref("agent", "claude"),
   scrollTo: null,
@@ -560,11 +564,11 @@ function applyProgress(p: Record<string, { total: number; reviewed: number; fres
 // ---------------------------------------------------------------------------------------------------------
 // Threads, agents, explanations
 
-export async function submitComment(target: ComposerTarget, body: string, mode?: string) {
+export async function submitComment(target: ComposerTarget, body: string, mode?: string, githubReview = false) {
   const s = state;
   if (!s.reviewId || !body.trim()) return;
   try {
-    await api.createThread(s.reviewId, { rev: s.rev, path: target.path, side: target.side, lineStart: target.lineStart, lineEnd: target.lineEnd, body, mode });
+    await api.createThread(s.reviewId, { rev: s.rev, path: target.path, side: target.side, lineStart: target.lineStart, lineEnd: target.lineEnd, body, mode, github_review: githubReview || undefined });
     setState({ composer: null });
     await Promise.all([loadThreads(), loadJobs()]);
   } catch (e) {
@@ -584,7 +588,7 @@ export function deliveredToTarget(info: SessionsInfo | null): number {
   return t ? (info?.deliveredBy?.[t.sid] ?? 0) : 0;
 }
 
-export async function reply(threadId: number, body: string, mode?: string, github = false, opts: { verbatim?: boolean; replacesDraft?: string } = {}) {
+export async function reply(threadId: number, body: string, mode?: string, github = false, opts: { verbatim?: boolean; replacesDraft?: string; github_review?: boolean } = {}) {
   try {
     await api.reply(threadId, body, mode, github, opts);
     if (github) toast("Posted on GitHub", "ok");
@@ -635,6 +639,65 @@ export function prStatusOf(review: Review | null): PrStatus | null {
     return review?.pr_status ? (JSON.parse(review.pr_status) as PrStatus) : null;
   } catch {
     return null;
+  }
+}
+
+/** Whether the reviewer's new comments go into their GitHub review (see githubReviewMode). */
+export function reviewModeOf(s: Pick<State, "review" | "sessions">): boolean {
+  const pr = prStatusOf(s.review);
+  return githubReviewMode({
+    hasPr: !!s.review?.gh_slug && !!s.review?.pr_number,
+    prAuthor: pr?.author,
+    ghLogin: s.sessions?.prefs.ghLogin,
+    prState: pr?.state,
+    pref: s.sessions?.prefs.ghReviewMode,
+  });
+}
+export const useReviewMode = () => useStore((s) => reviewModeOf(s));
+
+/** Put a comment of the reviewer's into their GitHub review, or take it out (it stays here). */
+export async function setCommentPending(commentId: number, on: boolean) {
+  try {
+    await api.setCommentPending(commentId, on);
+  } catch (e) {
+    toast((e as Error).message, "error");
+  }
+  await loadThreads();
+}
+
+/** Change a comment that is still pending in the reviewer's GitHub review. */
+export async function editComment(commentId: number, body: string): Promise<boolean> {
+  try {
+    await api.editComment(commentId, body);
+    await loadThreads();
+    return true;
+  } catch (e) {
+    toast((e as Error).message, "error");
+    return false;
+  }
+}
+
+/** An agent's draft as (the end of) the summary of the reviewer's GitHub review; opens the review to check it. */
+export async function draftAsReviewSummary(text: string) {
+  if (!state.reviewId) return;
+  try {
+    const cur = state.sessions?.prefs.ghReviewDraft;
+    const body = cur?.body?.trim() ? `${cur.body.trim()}\n\n${text}` : text;
+    await api.setPrefs(state.reviewId, { ghReviewDraft: { body, event: cur?.event ?? "COMMENT" } });
+    setState({ sessions: await api.sessions(state.reviewId), ghReview: true });
+  } catch (e) {
+    toast((e as Error).message, "error");
+  }
+}
+
+/** The reviewer's choice for this review: comments go into their GitHub review (true), not (false), or by default (null). */
+export async function setGithubReviewMode(on: boolean | null) {
+  if (!state.reviewId) return;
+  try {
+    await api.setPrefs(state.reviewId, { ghReviewMode: on });
+    setState({ sessions: await api.sessions(state.reviewId) });
+  } catch (e) {
+    toast(`Could not save that: ${(e as Error).message}`, "error");
   }
 }
 

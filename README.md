@@ -172,12 +172,31 @@ the review is open, the PR's state and new comments are checked every 2 minutes 
 Informational threads can be resolved in one click.
 
 **GitHub comments.** Once there is a PR, `g p` (and every sync) also imports the PR's comments from GitHub, read-only:
-inline comments go on their lines, and conversation comments and review summaries become change-set threads. Bots
-are skipped, and edits and resolved state follow GitHub (except that an answer you haven't checked stays open). They are not sent to your session by themselves: use **Send
+inline comments go on their lines, and conversation comments and review summaries become change-set threads. A
+comment on an earlier push is placed on the same code in the current version, or shown as outdated with the code it
+was about. Code review bots' inline comments (Codex, Copilot) come in; other bot comments (CI, coverage) are skipped.
+Edits and resolved state follow GitHub (except that an answer you haven't checked stays open). They are not sent to your session by themselves: use **Send
 to your session** on a thread, or **Send N GitHub comment threads…** in the Threads tab, which quotes them. A reply
 stays here unless you tick **also post on GitHub**. Then it goes into the GitHub thread, or for conversation
 comments becomes a PR comment quoting what it answers. Replies posted to GitHub aren't sent to your session, and
 they can't mention `@claude` or `@session` (on GitHub that would notify whoever has that account name).
+
+**Reviewing a colleague's PR.** On someone else's pull request, your comments collect in your GitHub review, as on
+GitHub: each one is marked **pending** and stays here until you submit. **Finish your review** (top right, or in Next
+steps) lists every pending comment exactly as it will be posted. Add a summary, pick **Comment**, **Approve** or
+**Request changes**, and submit: it all goes out at once, as you on GitHub. Comments on lines in GitHub's diff go
+into the review. GitHub only takes line comments on changed lines and the 3 lines around them, so a comment on other
+lines, or on code that has changed since, goes on the file and quotes the code. Replies go into their GitHub thread,
+and change-set comments go to the PR's conversation. Before you submit, you can edit a pending comment or take it
+out of the review (it stays here). A comment that mentions `@claude` or `@session` stays here, so it never pings
+anyone on GitHub. Untick **into your GitHub review** to keep a comment here, or use **Add to your GitHub review**
+on one you wrote earlier. On your own PRs, comments go to your session as before; the review dialog can switch
+that for a review.
+
+**Comments written by an agent.** Agents never post on GitHub. Ask `@claude` for a comment for GitHub and its
+reply ends with a draft: **Add to your GitHub review** makes it your pending comment, **Edit first…** opens it in
+the editor, and **Use as summary** makes it the review's summary. Any other agent reply on a PR has
+**Add to your GitHub review…**, which opens it in the editor (the part below its divider line, if it has one).
 
 **Drafts for GitHub.** Your session can propose the reply to a colleague's comment (`draft_github_reply`, one per
 thread). The draft shows in the thread exactly as it would be posted: the quote a conversation reply starts with is

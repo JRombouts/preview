@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import { AuthorBrief, authorBrief, linkedTranscriptDirs } from "./authoring.ts";
+import { AuthorBrief, authorBrief, linkedTranscriptDirs, reviewPrefs } from "./authoring.ts";
 import { authorLabel } from "./handoff.ts";
 import { exec, now, q, q1, dataDir } from "./db.ts";
 import { AgentConfig, AgentMode, getAgent, mentionedAgents, runAgent } from "./agents.ts";
@@ -19,6 +19,7 @@ import {
   changeSetFor,
   getReview,
   getThread,
+  prStatus,
   revision,
   snapshot,
   threadComments,
@@ -295,7 +296,7 @@ function fail(id: number, msg: string) {
 
 const LANG_BY_EXT: Record<string, string> = { ts: "ts", tsx: "tsx", js: "js", py: "python", rs: "rust", go: "go", java: "java", rb: "ruby", c: "c", h: "c", cc: "cpp", cpp: "cpp", hpp: "cpp", cs: "csharp", kt: "kotlin", swift: "swift", sh: "bash", md: "markdown", json: "json", yaml: "yaml", yml: "yaml", sql: "sql" };
 
-async function buildPrompt(
+export async function buildPrompt(
   review: ReviewRow,
   seq: number,
   thread: ThreadRow,
@@ -333,6 +334,10 @@ async function buildPrompt(
       `- Head: ${headDesc} — review revision r${rev.seq}`,
       `- The full change is \`git diff ${rev.base_commit}\` in the working directory${review.pr_url ? ` (GitHub PR ${review.pr_url})` : ""}.`,
     );
+    const pr = prStatus(review);
+    const login = reviewPrefs(review).ghLogin;
+    if (review.pr_number && (pr?.author || login))
+      lines.push(`- On GitHub: ${pr?.author ? `the pull request is by @${pr.author}` : ""}${pr?.author && login ? "; " : ""}${login ? `the reviewer is @${login}` : ""}.`);
     if (review.description?.trim()) lines.push("", "### Description", review.description.trim().slice(0, 4000));
     lines.push("", `### Files (${cs.files.length})`);
     for (const f of cs.files.slice(0, 300)) {
@@ -387,6 +392,10 @@ async function buildPrompt(
       "- You cannot change the code. The developer's own Claude Code session owns it. When the reviewer asks for a code change, or approves one you proposed (e.g. \"OK, go ahead\"), end your reply with a hand-off for that session: a block quote whose first line starts with `@session`, containing everything needed to make the change without reading this thread (the files, the exact edits — a ```diff block when small — and how to verify). The review tool delivers it automatically: never ask the reviewer to copy, paste or post it. When you merely suggest a change the reviewer has not asked for, describe it (a ```diff block when small) but do not write a hand-off.",
     );
   }
+  if (review.pr_number)
+    lines.push(
+      "- You never post on GitHub yourself (no `gh`, no API calls): the reviewer posts, as part of their own review. When the reviewer asks you to write a comment or reply for GitHub (for the pull request, its author, a colleague), end your reply with the exact text to post after a line that is only `<!-- github-draft -->`: everything after that line is the draft, in GitHub Markdown (```mermaid diagrams render there too). Write it as the reviewer's own words, addressed to its reader, with people's GitHub logins as @mentions; never @mention an agent or @session in it. The review tool shows the draft with a button that adds it to the reviewer's pending GitHub review (they can edit it, and it goes out when they submit the review): do not ask them to copy or paste it, and do not say it could not be posted.",
+    );
   lines.push(
     "- Format: GitHub-flavoured Markdown. Use ```mermaid fenced blocks for diagrams. Refer to code as `path:line` (repo-relative) so the reviewer can click through.",
     "- Be direct and concrete; the reviewer's time is the bottleneck.",

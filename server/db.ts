@@ -174,6 +174,18 @@ create table if not exists github_drafts (
   updated_at integer not null
 );
 
+-- The reviewer's comments waiting to go to GitHub with their next review ("pending", as on GitHub), and those in a
+-- review just submitted whose GitHub comment is not matched yet ("posted": the next comment sync matches it by text).
+create table if not exists github_pending (
+  comment_id integer primary key references comments(id) on delete cascade,
+  review_id integer not null references reviews(id) on delete cascade,
+  state text not null default 'pending',  -- 'pending' | 'posted'
+  text text,                               -- posted: exactly what was posted
+  gh_review integer,                       -- posted: the GitHub review it went out with
+  error text,                              -- pending: why it could not be posted last time
+  created_at integer not null
+);
+
 -- Sessions this tool started itself (agent jobs, forks): never mistaken for an authoring session.
 create table if not exists spawned_sessions (
   session_id text primary key,

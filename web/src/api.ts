@@ -1,4 +1,5 @@
 import type { Agent, Attr, RepoMapInfo, FileDetail, FileEntry, Job, ProvRange, Review, Revision, SessionsInfo, Template, Thread, TurnDetailInfo } from "./types";
+import type { Plan as GithubReviewPlan, ReviewEvent, SeenItem, SubmitResult as GithubReviewResult } from "../../server/ghreview";
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
@@ -44,9 +45,9 @@ export const api = {
   threads: (id: number, rev: number) => req<Thread[]>("GET", `/api/reviews/${id}/threads?rev=${rev}`),
   createThread: (
     id: number,
-    b: { rev: number; path?: string | null; side?: "head" | "base" | null; lineStart?: number | null; lineEnd?: number | null; body: string; mode?: string },
+    b: { rev: number; path?: string | null; side?: "head" | "base" | null; lineStart?: number | null; lineEnd?: number | null; body: string; mode?: string; github_review?: boolean },
   ) => req<{ thread: Thread; jobs: number[] }>("POST", `/api/reviews/${id}/threads`, b),
-  reply: (tid: number, body: string, mode?: string, github = false, opts: { verbatim?: boolean; replacesDraft?: string } = {}) =>
+  reply: (tid: number, body: string, mode?: string, github = false, opts: { verbatim?: boolean; replacesDraft?: string; github_review?: boolean } = {}) =>
     req<{ jobs: number[] }>("POST", `/api/threads/${tid}/comments`, { body, mode, github, ...opts }),
   setPrDescription: (id: number, b: { title?: string; body?: string }) => req<{ review: Review }>("PUT", `/api/reviews/${id}/description`, { ...b, author: "me" }),
   postDraft: (tid: number, text: string) => req("POST", `/api/threads/${tid}/github-draft/post`, { text }),
@@ -63,7 +64,15 @@ export const api = {
   cancelJob: (jid: number) => req("POST", `/api/jobs/${jid}/cancel`),
   sessions: (id: number) => req<SessionsInfo>("GET", `/api/reviews/${id}/sessions`),
   setSession: (id: number, sid: string, state: "pinned" | "hidden" | null) => req("POST", `/api/reviews/${id}/sessions/${sid}`, { state }),
-  setPrefs: (id: number, prefs: { author?: string; ghNoReply?: { thread: number; on: boolean } }) => req("POST", `/api/reviews/${id}/prefs`, prefs),
+  setPrefs: (
+    id: number,
+    prefs: { author?: string; ghNoReply?: { thread: number; on: boolean }; ghReviewMode?: boolean | null; ghReviewDraft?: { body: string; event: ReviewEvent } },
+  ) => req("POST", `/api/reviews/${id}/prefs`, prefs),
+  githubReview: (id: number) => req<GithubReviewPlan>("GET", `/api/reviews/${id}/github-review`),
+  submitGithubReview: (id: number, b: { event: ReviewEvent; body: string; prHead: string | null; expected: SeenItem[] }) =>
+    req<GithubReviewResult>("POST", `/api/reviews/${id}/github-review`, b),
+  setCommentPending: (cid: number, on: boolean) => req("PUT", `/api/comments/${cid}/github-review`, { on }),
+  editComment: (cid: number, body: string) => req("PATCH", `/api/comments/${cid}`, { body }),
   turn: (id: number, sid: string, idx: number) => req<TurnDetailInfo>("GET", `/api/reviews/${id}/turns/${sid}/${idx}`),
   provenance: (id: number, o: { rev: number; paths: string[] }) =>
     req<{ rev: number; files: Record<string, { ranges: ProvRange[] }>; attrs: Record<string, Attr> }>("POST", `/api/reviews/${id}/provenance`, o),

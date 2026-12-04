@@ -450,6 +450,13 @@ export const commands: Command[] = [
     run: () => refreshNow(true),
     when: () => !!getState().review?.gh_slug,
   },
+  {
+    id: "github-review",
+    title: "Your review on GitHub: pending comments, summary, submit",
+    section: "Revisions",
+    run: () => setState({ ghReview: true }),
+    when: () => !!getState().review?.pr_number,
+  },
 
   // ---- General
   {
@@ -472,6 +479,7 @@ export const commands: Command[] = [
       const s = getState();
       if (s.palette.open) setState({ palette: { ...s.palette, open: false } });
       else if (s.help) setState({ help: false });
+      else if (s.ghReview) setState({ ghReview: false });
       else if (s.composer) setState({ composer: null });
       else if (s.turnFocus) setState({ turnFocus: null });
       else if (s.anchor) setState({ anchor: null });
@@ -583,6 +591,8 @@ export function handleKey(e: KeyboardEvent) {
   // While typing, only modifier chords (and Escape) may trigger commands.
   if (typing && !/^(Mod|Ctrl|Alt)\+/.test(chord) && chord !== "Escape") return;
   if (getState().palette.open && cmd.id !== "palette" && cmd.id !== "escape" && cmd.id !== "goto-file") return;
+  // the review dialog is on top: the keys are its own (Esc closes it)
+  if (getState().ghReview && cmd.id !== "escape") return;
   if (cmd.when && !cmd.when()) return;
   e.preventDefault();
   void cmd.run();

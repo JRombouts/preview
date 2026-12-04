@@ -44,7 +44,7 @@ function rc(o: Partial<import("../server/ghcomments.ts").GhReviewComment> & { id
   return { in_reply_to_id: null, user: user("teammate"), body: "b", line: null, original_line: null, side: "RIGHT", commit_id: head, original_commit_id: head, subject_type: "line", html_url: `https://github.com/o/r/pull/1#discussion_r${o.id}`, created_at: T(o.id % 50), updated_at: T(o.id % 50), ...o } as import("../server/ghcomments.ts").GhReviewComment;
 }
 
-test("GitHub comments: threads on their lines, replies joined, bots skipped, idempotent, edits and resolved state follow GitHub; nothing reaches the session or starts an agent", async () => {
+test("GitHub comments: threads on their lines, replies joined, bots' inline comments in and the rest of theirs skipped, idempotent, edits and resolved state follow GitHub; nothing reaches the session or starts an agent", async () => {
   const dir = path.join(tmp, "repo");
   mkdirSync(path.join(dir, "src"), { recursive: true });
   sh(dir, "init", "-q", "-b", "main");
@@ -83,7 +83,7 @@ test("GitHub comments: threads on their lines, replies joined, bots skipped, ide
   };
 
   const first = await G.importGithubComments(review, data);
-  assert.deepEqual(first, { added: 9, updated: 0 });
+  assert.deepEqual(first, { added: 10, updated: 0 });
   const threads = await R.threadsFor(review, null);
   const byBody = (s: string) => threads.find((t) => t.comments.some((c) => c.body.includes(s)))!;
 
@@ -101,7 +101,8 @@ test("GitHub comments: threads on their lines, replies joined, bots skipped, ide
   assert.equal(byBody("outdated").line_start, 3);
   assert.equal(byBody("whole file").path, "src/b.ts");
   assert.equal(byBody("whole file").line_start, null);
-  assert.ok(!threads.some((t) => t.comments.some((c) => /lint|coverage|draft/.test(c.body))), "bots and pending reviews are skipped");
+  assert.ok(!threads.some((t) => t.comments.some((c) => /coverage|draft/.test(c.body))), "bots' conversation comments and pending reviews are skipped");
+  assert.equal(byBody("lint").comments[0].author, "github:ci[bot]", "a bot's comment on a line is review feedback: it comes in");
   assert.ok(byBody("Review done") && byBody("**Approved.**") && byBody("main changes"));
   assert.ok(!threads.some((t) => t.comments.some((c) => c.author === "me")), "never imported as the reviewer");
 
