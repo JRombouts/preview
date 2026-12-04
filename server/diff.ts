@@ -176,7 +176,9 @@ export function primeTreePairs(git: Git, treeA: string, treeB: string): Promise<
   let p = primed.get(key);
   if (!p) {
     p = (async () => {
-      const out = await git.run(["diff-tree", "-r", "-p", "-U0", "-M", "--full-index", "--histogram", "--no-color", "--no-ext-diff", treeA, treeB], { allowFail: true });
+      const out = await git.run(["diff-tree", "-r", "-p", "-U0", "-M", "--full-index", "--histogram", "--no-color", "--no-ext-diff", treeA, treeB], {
+        allowFail: true,
+      });
       for (const pf of parsePatch(out).values()) {
         if (/^0+$/.test(pf.oldBlob) || /^0+$/.test(pf.newBlob) || pf.binary) continue;
         const k = `${git.dir}|${pf.oldBlob}|${pf.newBlob}|0`;

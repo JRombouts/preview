@@ -105,7 +105,13 @@ export function lexBlocks(raw: string[]): SrcBlock[] | null {
     if (!b.from) b.from = k + 1;
     b.to = k + 1;
   }
-  for (const b of out) b.words = (b.toks.map((t) => t.raw).join(" ").toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []);
+  for (const b of out)
+    b.words =
+      b.toks
+        .map((t) => t.raw)
+        .join(" ")
+        .toLowerCase()
+        .match(/[\p{L}\p{N}_]+/gu) ?? [];
   return out.filter((b) => b.from > 0);
 }
 

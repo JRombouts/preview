@@ -75,7 +75,16 @@ const sessionSeen = new Map<number, Map<string, { turns: number; ended: boolean 
 
 const commonDirs = new Map<string, string | null>();
 async function commonDirOf(dir: string): Promise<string | null> {
-  if (!commonDirs.has(dir)) commonDirs.set(dir, await gitFor(dir).commonDir().then((d) => realpathSync(d), () => null));
+  if (!commonDirs.has(dir))
+    commonDirs.set(
+      dir,
+      await gitFor(dir)
+        .commonDir()
+        .then(
+          (d) => realpathSync(d),
+          () => null,
+        ),
+    );
   return commonDirs.get(dir)!;
 }
 
@@ -131,12 +140,18 @@ function startRemoteListener() {
   const direct = env("TAILSCALE") === "1" || env("TAILSCALE") === "true";
   const port = Number(env("REMOTE_PORT") || (direct ? 4318 : 0));
   if (!port) return;
-  const users = (env("ALLOWED_USERS") || "").split(",").map((u) => u.trim()).filter(Boolean);
+  const users = (env("ALLOWED_USERS") || "")
+    .split(",")
+    .map((u) => u.trim())
+    .filter(Boolean);
   if (!users.length) {
     console.error("[preview] remote access requested but PREVIEW_ALLOWED_USERS is empty: remote listener NOT started");
     return;
   }
-  const extraHosts = (env("ALLOWED_HOSTS") || "").split(",").map((h) => h.trim().replace(/\.$/, "")).filter(Boolean);
+  const extraHosts = (env("ALLOWED_HOSTS") || "")
+    .split(",")
+    .map((h) => h.trim().replace(/\.$/, ""))
+    .filter(Boolean);
   if (!direct) {
     const app = createApp({ allowedHosts: extraHosts, remote: { allowedUsers: users, identity: "header" } });
     serve({ fetch: app.fetch, port, hostname: "127.0.0.1" });

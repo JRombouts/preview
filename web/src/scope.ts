@@ -12,7 +12,10 @@ export type Family = "py" | "brace" | "css" | "yaml" | "json" | "md" | "ini";
 const FAMILY: Record<string, Family> = {};
 const fam = (f: Family, exts: string) => exts.split(" ").forEach((e) => (FAMILY[e] = f));
 fam("py", "py pyi pyx");
-fam("brace", "ts tsx js jsx mjs cjs mts cts c h cc cpp cxx hh hpp hxx cu cuh m mm java kt kts scala sc swift go rs cs dart php zig proto groovy gradle sh bash zsh");
+fam(
+  "brace",
+  "ts tsx js jsx mjs cjs mts cts c h cc cpp cxx hh hpp hxx cu cuh m mm java kt kts scala sc swift go rs cs dart php zig proto groovy gradle sh bash zsh",
+);
 fam("css", "css scss less");
 fam("yaml", "yml yaml");
 fam("json", "json jsonc json5");
@@ -47,7 +50,9 @@ function isNoise(f: Family, t: string): boolean {
 const isCloser = (t: string) => /^[)\]}]/.test(t) || t === "{" || t === "[";
 
 const CONTROL = new Set(
-  "if else elif for foreach while do switch case default catch try finally with using lock synchronized return throw await yield unless until loop select defer go match when guard".split(" "),
+  "if else elif for foreach while do switch case default catch try finally with using lock synchronized return throw await yield unless until loop select defer go match when guard".split(
+    " ",
+  ),
 );
 const KEYWORD_DEF =
   /^(?:(?:export|default|declare|abstract|public|private|protected|internal|static|final|open|override|sealed|data|inline|async|unsafe|virtual|pub(?:\([^)]*\))?|extern(?:\s+"[^"]*")?)\s+)*(?:function\*?|class|interface|enum|namespace|module|struct|union|trait|impl|mod|fn|func|fun|object|record|protocol|extension)\b/;

@@ -26,7 +26,10 @@ import { reviewPrefs, setReviewPrefs } from "./authoring.ts";
 let viewer: Promise<string | null> | null = null;
 /** The GitHub login `gh` is authenticated as: the reviewer. */
 export function ghViewer(): Promise<string | null> {
-  viewer ??= gh(["api", "user", "--jq", ".login"]).then((s) => s.trim() || null, () => ((viewer = null), null));
+  viewer ??= gh(["api", "user", "--jq", ".login"]).then(
+    (s) => s.trim() || null,
+    () => ((viewer = null), null),
+  );
   return viewer;
 }
 
@@ -129,7 +132,14 @@ function mapped(reviewId: number, kind: string, id: number) {
 }
 
 export function insertComment(threadId: number, who: string, body: string, url: string, at: number): number {
-  const { lastInsertRowid } = exec("insert into comments (thread_id, author, body, job_id, created_at, url) values (?, ?, ?, null, ?, ?)", threadId, who, body, at, url);
+  const { lastInsertRowid } = exec(
+    "insert into comments (thread_id, author, body, job_id, created_at, url) values (?, ?, ?, null, ?, ?)",
+    threadId,
+    who,
+    body,
+    at,
+    url,
+  );
   exec("update threads set updated_at = max(updated_at, ?) where id = ?", at, threadId);
   return Number(lastInsertRowid);
 }
@@ -158,7 +168,15 @@ async function newThread(review: ReviewRow, seq: number, at: number, input: Para
  * version's blob, so it is carried onto the revision shown like any other thread (on the same code, or outdated with
  * the code it was about). Null when the commit or the file is not here, or the file is not in the change set.
  */
-async function threadAtCommit(review: ReviewRow, seq: number, at: number, commit: string, path: string, side: "head" | "base", lines: [number, number]): Promise<number | null> {
+async function threadAtCommit(
+  review: ReviewRow,
+  seq: number,
+  at: number,
+  commit: string,
+  path: string,
+  side: "head" | "base",
+  lines: [number, number],
+): Promise<number | null> {
   const git = gitFor(review.workdir);
   let at0: string | null = commit;
   if (side === "base") {
@@ -249,10 +267,24 @@ export async function doImport(review: ReviewRow, data: GhComments): Promise<{ a
       const m = mapped(review.id, "review_comment", c.id)!;
       if (resolved !== null && m.gh_resolved !== Number(resolved)) {
         // resolved on GitHub: also here, unless the session's answer is still waiting for the reviewer to check it
-        const comments = q<{ id: number; author: string; body: string; url: string | null }>("select id, author, body, url from comments where thread_id = ? order by id", m.thread_id);
-        const unchecked = resolved && sessionAnsweredLast({ id: m.thread_id, status: "open", comments }, loadAgents().map((a) => a.id));
+        const comments = q<{ id: number; author: string; body: string; url: string | null }>(
+          "select id, author, body, url from comments where thread_id = ? order by id",
+          m.thread_id,
+        );
+        const unchecked =
+          resolved &&
+          sessionAnsweredLast(
+            { id: m.thread_id, status: "open", comments },
+            loadAgents().map((a) => a.id),
+          );
         if (!unchecked) exec("update threads set status = ? where id = ?", resolved ? "resolved" : "open", m.thread_id);
-        exec("update github_comments set gh_resolved = ? where review_id = ? and gh_kind = ? and gh_id = ?", Number(resolved), review.id, "review_comment", c.id);
+        exec(
+          "update github_comments set gh_resolved = ? where review_id = ? and gh_kind = ? and gh_id = ?",
+          Number(resolved),
+          review.id,
+          "review_comment",
+          c.id,
+        );
         updated++;
       }
       continue;
@@ -285,7 +317,8 @@ export async function doImport(review: ReviewRow, data: GhComments): Promise<{ a
       const lines = c.subject_type === "file" || !line ? null : ([Math.min(start!, line), line] as [number, number]);
       try {
         // a commit the review has no revision of (an earlier push): anchored in that commit's version of the file
-        threadId = (seq === null && lines ? await threadAtCommit(review, latest, at, commit, c.path, side, lines) : null) ??
+        threadId =
+          (seq === null && lines ? await threadAtCommit(review, latest, at, commit, c.path, side, lines) : null) ??
           (await newThread(review, seq ?? latest, at, lines ? { path: c.path, side, lineStart: lines[0], lineEnd: lines[1] } : { path: c.path, side }));
       } catch {
         // not in this review's change set (e.g. a stacked PR's base moved): keep it, naming where it was
@@ -354,8 +387,16 @@ export function replyTarget(review: ReviewRow, threadId: number): { path: string
     .map((r) => q1<{ author: string; body: string }>("select author, body from comments where id = ?", r.comment_id))
     .filter((c): c is { author: string; body: string } => !!c && c.author !== "me" && c.author !== `github:${login}`);
   const last = theirs[theirs.length - 1]?.body ?? "";
-  const line = last.split("\n").find((l) => l.trim() && !/^\s*>/.test(l))?.trim() ?? "";
-  return { path: `${base}/issues/${review.pr_number}/comments`, inline: false, quote: line ? `> ${line.length > 200 ? line.slice(0, 199) + "…" : line}\n\n` : "" };
+  const line =
+    last
+      .split("\n")
+      .find((l) => l.trim() && !/^\s*>/.test(l))
+      ?.trim() ?? "";
+  return {
+    path: `${base}/issues/${review.pr_number}/comments`,
+    inline: false,
+    quote: line ? `> ${line.length > 200 ? line.slice(0, 199) + "…" : line}\n\n` : "",
+  };
 }
 
 /** GitHub's limit on a comment's length. */
@@ -365,13 +406,20 @@ export function checkReply(text: string) {
   if (!text.trim()) throw new HttpError(400, "empty reply");
   if (text.length > MAX_BODY) throw new HttpError(400, `The reply is ${text.length} characters; GitHub takes ${MAX_BODY} at most.`);
   if (mentionedAgents(text).length || mentionsSession(unquoted(text)))
-    throw new HttpError(400, "This reply mentions an agent or @session, which on GitHub would notify an account of that name. Remove the mention, or reply without posting on GitHub.");
+    throw new HttpError(
+      400,
+      "This reply mentions an agent or @session, which on GitHub would notify an account of that name. Remove the mention, or reply without posting on GitHub.",
+    );
 }
 
 /** Post exactly `text`, then record it here as the reviewer's (call inside the review's lock). */
 async function post(review: ReviewRow, threadId: number, target: { path: string; inline: boolean }, text: string): Promise<CommentRow> {
   checkReply(text);
-  const res = JSON.parse(await gh(["api", "-X", "POST", target.path, "--input", "-"], JSON.stringify({ body: text }))) as { id: number; html_url: string; updated_at: string };
+  const res = JSON.parse(await gh(["api", "-X", "POST", target.path, "--input", "-"], JSON.stringify({ body: text }))) as {
+    id: number;
+    html_url: string;
+    updated_at: string;
+  };
   const commentId = insertComment(threadId, "me", text, res.html_url, Date.now());
   remember(review.id, target.inline ? "review_comment" : "issue_comment", res.id, threadId, commentId, res.updated_at, null);
   // answering on GitHub leaves the thread as it is: resolved stays resolved (as on GitHub)
@@ -384,7 +432,12 @@ async function post(review: ReviewRow, threadId: number, target: { path: string;
  * answers in front, unless `verbatim` (the text already is exactly what to post, e.g. an edited draft, quote
  * included). `replacesDraft`: the draft text this reply was edited from, which it then replaces.
  */
-export async function postGithubReply(review: ReviewRow, threadId: number, body: string, opts: { verbatim?: boolean; replacesDraft?: string } = {}): Promise<CommentRow> {
+export async function postGithubReply(
+  review: ReviewRow,
+  threadId: number,
+  body: string,
+  opts: { verbatim?: boolean; replacesDraft?: string } = {},
+): Promise<CommentRow> {
   checkReply(body);
   return locked(review.id, async () => {
     const target = replyTarget(review, threadId);

@@ -95,8 +95,7 @@ export function agentInfos(): AgentInfo[] {
     canExec: a.type !== "openai",
     model: a.model,
     color: a.color,
-    available:
-      a.type === "claude-cli" ? which(a.command || "claude") : a.type === "codex-cli" ? which(a.command || "codex") : !!a.baseUrl,
+    available: a.type === "claude-cli" ? which(a.command || "claude") : a.type === "codex-cli" ? which(a.command || "codex") : !!a.baseUrl,
   }));
 }
 
@@ -220,11 +219,34 @@ function summarizeToolUse(name: string, input: Record<string, unknown>): string 
  * hand-off the reviewer sees and the tool tracks), never around it.
  */
 export const AGENT_DENIED_TOOLS = [
-  "ListAgents", "SendMessage", "SendToProject", "SendToProjectContext", "RemoteTrigger",
-  "CronCreate", "CronDelete", "CronList", "ScheduleWakeup", "PushNotification",
+  "ListAgents",
+  "SendMessage",
+  "SendToProject",
+  "SendToProjectContext",
+  "RemoteTrigger",
+  "CronCreate",
+  "CronDelete",
+  "CronList",
+  "ScheduleWakeup",
+  "PushNotification",
 ];
 
-const READ_ONLY_BASH = ["git log", "git show", "git diff", "git blame", "git grep", "git ls-files", "git status", "ls", "wc", "head", "tail", "cat", "rg", "grep"];
+const READ_ONLY_BASH = [
+  "git log",
+  "git show",
+  "git diff",
+  "git blame",
+  "git grep",
+  "git ls-files",
+  "git status",
+  "ls",
+  "wc",
+  "head",
+  "tail",
+  "cat",
+  "rg",
+  "grep",
+];
 
 async function runClaude(req: RunRequest): Promise<RunResult> {
   const a = req.agent;
@@ -317,11 +339,12 @@ async function runCodex(req: RunRequest): Promise<RunResult> {
         const item = ev.item;
         if (!item) return;
         if (ev.type === "item.started" && item.type === "command_execution") req.onActivity(`$ ${String(item.command ?? "").slice(0, 100)}`);
-        else if (ev.type === "item.completed" && item.type === "file_change")
-          req.onActivity(`Edit ${(item.changes ?? []).map((c: any) => c.path).join(", ")}`);
+        else if (ev.type === "item.completed" && item.type === "file_change") req.onActivity(`Edit ${(item.changes ?? []).map((c: any) => c.path).join(", ")}`);
         else if (ev.type === "item.completed" && item.type === "agent_message") {
           lastMsg = item.text ?? lastMsg;
-          const first = String(item.text ?? "").trim().split("\n")[0];
+          const first = String(item.text ?? "")
+            .trim()
+            .split("\n")[0];
           if (first) req.onActivity(`💬 ${first.slice(0, 120)}`);
         } else if (ev.type === "item.completed" && item.type === "reasoning" && item.text) {
           req.onActivity(`· ${String(item.text).trim().split("\n")[0].slice(0, 120)}`);

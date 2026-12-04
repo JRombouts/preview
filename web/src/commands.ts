@@ -207,7 +207,14 @@ export const commands: Command[] = [
 
   // ---- Comment & ask
   { id: "comment", title: "Comment on line / selection", section: "Comment & ask", keys: ["c"], run: () => openComposer(false), when: inReview },
-  { id: "ask", title: "Ask the default agent about line / selection", section: "Comment & ask", keys: ["a", "@"], run: () => openComposer(true), when: inReview },
+  {
+    id: "ask",
+    title: "Ask the default agent about line / selection",
+    section: "Comment & ask",
+    keys: ["a", "@"],
+    run: () => openComposer(true),
+    when: inReview,
+  },
   {
     id: "explain",
     title: "Explain / diagram / benchmark selection…",
@@ -242,7 +249,9 @@ export const commands: Command[] = [
     run: async () => {
       const { comment } = actionTarget();
       if (!comment?.path) return;
-      const ref = comment.lineStart ? `${comment.path}:${comment.lineStart}${comment.lineEnd !== comment.lineStart ? "-" + comment.lineEnd : ""}` : comment.path;
+      const ref = comment.lineStart
+        ? `${comment.path}:${comment.lineStart}${comment.lineEnd !== comment.lineStart ? "-" + comment.lineEnd : ""}`
+        : comment.path;
       if (await copyText(ref)) toast(`Copied ${ref}`);
       else toast(`Couldn't copy ${ref}: the browser refused`, "error");
     },
@@ -531,7 +540,29 @@ export function formatKey(k: string): string {
       chord
         .split("+")
         .map((p) =>
-          p === "Mod" ? (isMac ? "⌘" : "Ctrl") : p === "Shift" ? "⇧" : p === "Alt" ? (isMac ? "⌥" : "Alt") : p === "Ctrl" ? (isMac ? "⌃" : "Ctrl") : p === "ArrowDown" ? "↓" : p === "ArrowUp" ? "↑" : p === "Escape" ? "Esc" : p.length === 1 ? p.toUpperCase() : p,
+          p === "Mod"
+            ? isMac
+              ? "⌘"
+              : "Ctrl"
+            : p === "Shift"
+              ? "⇧"
+              : p === "Alt"
+                ? isMac
+                  ? "⌥"
+                  : "Alt"
+                : p === "Ctrl"
+                  ? isMac
+                    ? "⌃"
+                    : "Ctrl"
+                  : p === "ArrowDown"
+                    ? "↓"
+                    : p === "ArrowUp"
+                      ? "↑"
+                      : p === "Escape"
+                        ? "Esc"
+                        : p.length === 1
+                          ? p.toUpperCase()
+                          : p,
         )
         .join(isMac ? "" : "+"),
     )

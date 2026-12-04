@@ -38,7 +38,14 @@ function mentionable(slug: string, query: string): Promise<{ login: string; name
 const isBot = (login: string) => /\[bot\]$/i.test(login);
 const matches = (u: { login: string; name: string | null }, query: string) => {
   const s = query.toLowerCase();
-  return !s || u.login.toLowerCase().startsWith(s) || (u.name ?? "").toLowerCase().split(/\s+/).some((w) => w.startsWith(s));
+  return (
+    !s ||
+    u.login.toLowerCase().startsWith(s) ||
+    (u.name ?? "")
+      .toLowerCase()
+      .split(/\s+/)
+      .some((w) => w.startsWith(s))
+  );
 };
 
 /** Suggestions for `@query` on this review's pull request (at most `limit`). Never throws: GitHub's part is optional. */

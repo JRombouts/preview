@@ -12,7 +12,10 @@ export function Home() {
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
     document.title = "preview";
-    void api.reviews().then(setReviews).catch((e) => setErr(e.message));
+    void api
+      .reviews()
+      .then(setReviews)
+      .catch((e) => setErr(e.message));
   }, []);
 
   const create = async (e: React.FormEvent) => {
@@ -35,7 +38,10 @@ export function Home() {
       <h1>
         <span className="logo">◧</span> preview
       </h1>
-      <p className="muted">Review change sets — local branches, working trees with uncommitted agent edits, or GitHub pull requests — with per-line review tracking and agents on tap.</p>
+      <p className="muted">
+        Review change sets — local branches, working trees with uncommitted agent edits, or GitHub pull requests — with per-line review tracking and agents on
+        tap.
+      </p>
       <form className="newform" onSubmit={create}>
         <h3>New review</h3>
         <label>
@@ -54,7 +60,11 @@ export function Home() {
         </div>
         <label>
           …or a GitHub pull request
-          <input value={pr} onChange={(e) => setPr(e.target.value)} placeholder="https://github.com/owner/repo/pull/123, owner/repo#123, or #123 with a repo path" />
+          <input
+            value={pr}
+            onChange={(e) => setPr(e.target.value)}
+            placeholder="https://github.com/owner/repo/pull/123, owner/repo#123, or #123 with a repo path"
+          />
         </label>
         {err && <p className="err">{err}</p>}
         <button className="primary" disabled={busy || (!repoPath && !pr)}>

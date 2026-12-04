@@ -97,7 +97,7 @@ async function build(git: Git, baseTree: string, headTree: string, attrSource?: 
 
   const files: FileChange[] = [];
   const parts = raw.split("\0");
-  for (let i = 0; i < parts.length; ) {
+  for (let i = 0; i < parts.length;) {
     const meta = parts[i];
     if (!meta || !meta.startsWith(":")) {
       i++;
@@ -339,7 +339,7 @@ export function renamesBetween(git: Git, oldTree: string, newTree: string): Prom
       if (oldTree === newTree) return m;
       const out = await git.run(["diff-tree", "-r", "-z", "-M", "--name-status", oldTree, newTree]);
       const parts = out.split("\0");
-      for (let i = 0; i < parts.length; ) {
+      for (let i = 0; i < parts.length;) {
         const st = parts[i];
         if (!st) {
           i++;

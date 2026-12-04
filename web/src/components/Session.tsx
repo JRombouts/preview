@@ -111,7 +111,28 @@ export function SessionPanel() {
   const known = new Set(info.turns.map((t) => t.key));
   const offBranch: TurnInfo[] = Object.values(attrs)
     .filter((a) => a.kind === "turn" && !known.has(a.key) && counts.get(a.key))
-    .map((a) => ({ key: a.key, sid: a.sid!, idx: a.turn!, session: a.session ?? "", start: a.ts ?? 0, end: null, prompt: a.label.split(" → ")[0], label: a.label, final: "", files: [], tools: {}, bash: 0, interrupted: false, onBranch: false, branch: null, model: null, stub: true }) as TurnInfo);
+    .map(
+      (a) =>
+        ({
+          key: a.key,
+          sid: a.sid!,
+          idx: a.turn!,
+          session: a.session ?? "",
+          start: a.ts ?? 0,
+          end: null,
+          prompt: a.label.split(" → ")[0],
+          label: a.label,
+          final: "",
+          files: [],
+          tools: {},
+          bash: 0,
+          interrupted: false,
+          onBranch: false,
+          branch: null,
+          model: null,
+          stub: true,
+        }) as TurnInfo,
+    );
   const turns = [...info.turns, ...offBranch].filter((t) => !onlyHere || counts.get(t.key)).sort((a, b) => a.start - b.start);
   const jobs = Object.values(attrs).filter((a) => (a.kind === "job" || a.kind === "commit" || a.kind === "rev") && counts.get(a.key));
 
@@ -119,9 +140,7 @@ export function SessionPanel() {
     <div className="session-panel">
       {!info.sessions.length ? (
         <section>
-          <p className="muted">
-            No Claude Code session found that worked on {info.branch ? <code>{info.branch}</code> : "this change"} in this repository.
-          </p>
+          <p className="muted">No Claude Code session found that worked on {info.branch ? <code>{info.branch}</code> : "this change"} in this repository.</p>
           <p className="small muted">
             Sessions are discovered from <code>~/.claude/projects</code> by repository and branch. You can link one by hand below.
           </p>
@@ -142,18 +161,35 @@ export function SessionPanel() {
           {info.sessions.map((s) => (
             <div key={s.sid} className="sess-card">
               <div className="row">
-                <span className={`live-dot ${s.busy ? "busy" : s.live ? "live" : ""}`} title={s.busy ? "working on a turn now" : s.live ? "active in the last 15 minutes" : "idle"} />
+                <span
+                  className={`live-dot ${s.busy ? "busy" : s.live ? "live" : ""}`}
+                  title={s.busy ? "working on a turn now" : s.live ? "active in the last 15 minutes" : "idle"}
+                />
                 <b className="ellipsis">{s.title}</b>
                 <span className="spacer" />
-                <button className="mini ghost" title={s.state === "pinned" ? "Unlink" : "Not related: hide"} onClick={() => void setSessionLink(s.sid, s.state === "pinned" ? null : "hidden")}>
+                <button
+                  className="mini ghost"
+                  title={s.state === "pinned" ? "Unlink" : "Not related: hide"}
+                  onClick={() => void setSessionLink(s.sid, s.state === "pinned" ? null : "hidden")}
+                >
                   ✕
                 </button>
               </div>
               <div className="small muted">
                 {s.cwd ? tildify(s.cwd) : null} · {s.branchTurns} of {s.turns} turns on this branch · last active {ago(s.lastTs)}
                 {/* spaces between the tags: a line may break there */}
-                {s.current && <> <span className="tag ok">current context is this branch</span></>}
-                {s.sameCheckout && <> <span className="tag">same checkout: one revision per turn</span></>}
+                {s.current && (
+                  <>
+                    {" "}
+                    <span className="tag ok">current context is this branch</span>
+                  </>
+                )}
+                {s.sameCheckout && (
+                  <>
+                    {" "}
+                    <span className="tag">same checkout: one revision per turn</span>
+                  </>
+                )}
               </div>
             </div>
           ))}
@@ -186,9 +222,7 @@ export function SessionPanel() {
 
       {turns.length > 0 && (
         <section>
-          <h4>
-            Turns{offBranch.length ? ` (${info.turns.length} on this branch, ${offBranch.length} elsewhere that wrote lines here)` : " on this branch"}
-          </h4>
+          <h4>Turns{offBranch.length ? ` (${info.turns.length} on this branch, ${offBranch.length} elsewhere that wrote lines here)` : " on this branch"}</h4>
           <div className="turns">
             {turns.map((t) => (
               <TurnCard key={t.key} t={t} lines={counts.get(t.key) ?? 0} selected={selected === t.key} highlighted={focus === t.key} />
@@ -200,7 +234,12 @@ export function SessionPanel() {
         <section>
           <h4>Also wrote lines here</h4>
           {jobs.map((a) => (
-            <div key={a.key} className={`turn mini-turn ${focus === a.key ? "focused" : ""}`} title="Highlight these lines in the diff" onClick={() => setTurnFocus(a.key)}>
+            <div
+              key={a.key}
+              className={`turn mini-turn ${focus === a.key ? "focused" : ""}`}
+              title="Highlight these lines in the diff"
+              onClick={() => setTurnFocus(a.key)}
+            >
               <span className="pv-dot" style={{ background: attrColor(a.key) }} />
               <span className="ellipsis">{attrShort(a)}</span>
               <span className="spacer" />
@@ -289,7 +328,9 @@ function TurnCard({ t: t0, lines, selected, highlighted }: { t: TurnInfo; lines:
       <div className={`turn-prompt ${open ? "" : "clamp"}`} onClick={() => setOpen(true)}>
         {open ? t.prompt : first}
       </div>
-      {!open && t.label && !t.label.startsWith(first.slice(0, 30)) && <div className="turn-label small muted">{t.label.includes(" → ") ? t.label.split(" → ").slice(1).join(" → ") : t.label}</div>}
+      {!open && t.label && !t.label.startsWith(first.slice(0, 30)) && (
+        <div className="turn-label small muted">{t.label.includes(" → ") ? t.label.split(" → ").slice(1).join(" → ") : t.label}</div>
+      )}
       {open && (
         <div className="turn-body">
           {t.final && (
@@ -365,4 +406,3 @@ function TurnCard({ t: t0, lines, selected, highlighted }: { t: TurnInfo; lines:
     </div>
   );
 }
-

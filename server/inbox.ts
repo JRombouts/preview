@@ -24,7 +24,12 @@ export { mentionsSession } from "./handoff.ts";
 
 /** The latest comment id delivered, per session key, for a review (for "✓ delivered" in the UI). */
 export function deliveredBy(reviewId: number): Record<string, number> {
-  return Object.fromEntries(q<{ session_key: string; last_comment_id: number }>("select session_key, last_comment_id from session_inbox where review_id = ?", reviewId).map((r) => [r.session_key, r.last_comment_id]));
+  return Object.fromEntries(
+    q<{ session_key: string; last_comment_id: number }>("select session_key, last_comment_id from session_inbox where review_id = ?", reviewId).map((r) => [
+      r.session_key,
+      r.last_comment_id,
+    ]),
+  );
 }
 
 function real(p: string): string {
@@ -107,7 +112,13 @@ export async function pendingPatches(review: ReviewRow): Promise<AgentPatch[]> {
     if (!a || !b || a.head_tree === b.head_tree) continue;
     const patch = await git.run(["diff", "--binary", "--no-color", "--no-ext-diff", a.head_tree, b.head_tree], { allowFail: true });
     const files = (await git.run(["diff", "--name-only", a.head_tree, b.head_tree], { allowFail: true })).split("\n").filter(Boolean);
-    const request = j.thread_id ? (q1<{ body: string }>("select body from comments where thread_id = ? and author = 'me' and created_at <= (select created_at from jobs where id = ?) order by id desc limit 1", j.thread_id, j.id)?.body ?? "") : "";
+    const request = j.thread_id
+      ? (q1<{ body: string }>(
+          "select body from comments where thread_id = ? and author = 'me' and created_at <= (select created_at from jobs where id = ?) order by id desc limit 1",
+          j.thread_id,
+          j.id,
+        )?.body ?? "")
+      : "";
     out.push({ job: j.id, agent: j.agent, request: request.slice(0, 500), revBefore: j.rev_before, revAfter: j.rev_after, files, patch });
   }
   return out;
@@ -155,7 +166,17 @@ export async function inbox(cwd: string, session: string | null): Promise<{ revi
       r.id,
       ...keys,
     );
-    const rows = q<{ id: number; thread_id: number; author: string; body: string; url: string | null; gh_pending: number; path: string | null; line_start: number | null; line_end: number | null }>(
+    const rows = q<{
+      id: number;
+      thread_id: number;
+      author: string;
+      body: string;
+      url: string | null;
+      gh_pending: number;
+      path: string | null;
+      line_start: number | null;
+      line_end: number | null;
+    }>(
       `select c.id, c.thread_id, c.author, c.body, c.url, exists (select 1 from github_pending p where p.comment_id = c.id) as gh_pending, t.path, t.line_start, t.line_end
          from comments c join threads t on t.id = c.thread_id
         where t.review_id = ? and t.status = 'open' and c.id > ? order by c.id`,
@@ -170,15 +191,22 @@ export async function inbox(cwd: string, session: string | null): Promise<{ revi
       threads.push({
         id: c.thread_id,
         commentId: c.id,
-        where: c.path ? `${c.path}${c.line_start ? `:${c.line_start}${c.line_end && c.line_end !== c.line_start ? "-" + c.line_end : ""}` : ""}` : "whole change",
+        where: c.path
+          ? `${c.path}${c.line_start ? `:${c.line_start}${c.line_end && c.line_end !== c.line_start ? "-" + c.line_end : ""}` : ""}`
+          : "whole change",
         comment: (c.author === "me" ? "" : `(hand-off from ${authorLabel(c.author)}, answering the reviewer) `) + text.slice(0, 400),
       });
     }
     const wd = real(r.workdir);
     const sameCheckout = dir === wd || dir.startsWith(wd + "/");
     // each pending agent edit is announced once; get_review_changes lists all that are not applied yet
-    const patches = sameCheckout ? [] : (await pendingPatches(r)).filter((p) => p.job > (cur?.last_job_id ?? 0)).map((p) => ({ job: p.job, agent: p.agent, files: p.files }));
-    cursorOut[r.id] = { comment: rows.length ? rows[rows.length - 1].id : (cur?.last_comment_id ?? 0), job: patches.length ? patches[patches.length - 1].job : (cur?.last_job_id ?? 0) };
+    const patches = sameCheckout
+      ? []
+      : (await pendingPatches(r)).filter((p) => p.job > (cur?.last_job_id ?? 0)).map((p) => ({ job: p.job, agent: p.agent, files: p.files }));
+    cursorOut[r.id] = {
+      comment: rows.length ? rows[rows.length - 1].id : (cur?.last_comment_id ?? 0),
+      job: patches.length ? patches[patches.length - 1].job : (cur?.last_job_id ?? 0),
+    };
     if (threads.length || patches.length) out.push({ id: r.id, title: r.title, threads, patches, sameCheckout });
   }
   const lines: string[] = [];
@@ -186,7 +214,9 @@ export async function inbox(cwd: string, session: string | null): Promise<{ revi
     lines.push(`[Code review tool] Review #${r.id} "${r.title}" has items for you:`);
     for (const t of r.threads) lines.push(`- Thread ${t.id} (${t.where}): ${t.comment.replace(/\s+/g, " ").slice(0, 300)}`);
     if (r.patches.length)
-      lines.push(`- ${r.patches.length} edit${r.patches.length > 1 ? "s" : ""} made by review agents in the review's own checkout (${[...new Set(r.patches.flatMap((p) => p.files))].slice(0, 6).join(", ")}): not in your checkout yet.`);
+      lines.push(
+        `- ${r.patches.length} edit${r.patches.length > 1 ? "s" : ""} made by review agents in the review's own checkout (${[...new Set(r.patches.flatMap((p) => p.files))].slice(0, 6).join(", ")}): not in your checkout yet.`,
+      );
   }
   if (lines.length)
     lines.push(

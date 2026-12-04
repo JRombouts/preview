@@ -8,9 +8,11 @@ does; `DESIGN.md` explains why it works the way it does. Read the parts that tou
 
 ```sh
 npm ci              # installs, and builds the UI (prepare step)
-npm run check       # typecheck + knip (unused files, exports, dependencies) + tests: what CI runs
+npm run check       # everything below except the smoke test: what CI runs
 npm test            # node:test, test/*.test.ts (a few seconds)
 npm run typecheck   # tsc, strict, unused locals and parameters are errors
+npm run lint        # oxlint: the React hooks rules (hooks called in the same order; effect dependencies)
+npm run format      # Prettier writes the formatting (format:check only checks, as CI does)
 npm run knip        # dead code: an export nobody imports is an error (drop the `export`, or the code)
 npm run test:e2e    # a smoke test in a headless browser (test/e2e/): needs the built UI and Chromium
 ```
@@ -31,8 +33,10 @@ the test with it.
   dependencies, so the server, the UI and the tests use the same logic. Keep them that way.
 - **This repository is public.** No real people, companies, repositories, paths or tokens in tests, fixtures,
   screenshots, docs or commit messages: use made-up names (`teammate`, `acme/shop`).
-- **Comments say why**, in plain sentences; the code says what. Match the style around you (Prettier-like
-  formatting, long lines).
+- **Comments say why**, in plain sentences; the code says what. Prettier formats the code (`npm run format`, lines
+  up to 160); Markdown is wrapped by hand at about 120.
+- **An effect that deliberately leaves out a dependency** says why, in a comment above
+  `// eslint-disable-next-line react-hooks/exhaustive-deps` (oxlint reads these).
 
 ## Trying a UI change against a running server
 

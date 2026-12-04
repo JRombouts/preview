@@ -23,7 +23,11 @@ after(async () => {
 });
 
 function sh(cwd: string, ...args: string[]) {
-  return execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
+  return execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" },
+  });
 }
 
 // 1×1 PNGs (red, then blue)
@@ -54,9 +58,23 @@ test("image previews: rows for binary and SVG images, served with their type and
 
   const review = await R.createReview({ repoPath: dir, base: "main" });
   const { files } = await R.fileList(review, null, { ws: false, compare: null });
-  const details = await R.fileDetails(review, null, files.map((f) => f.path), { ws: false, compare: null });
+  const details = await R.fileDetails(
+    review,
+    null,
+    files.map((f) => f.path),
+    { ws: false, compare: null },
+  );
   const by = new Map(details.map((d) => [d.path, d]));
-  const opts = { context: 3, fullContext: false, expandedGaps: new Set<string>(), hideReviewed: false, collapsed: false, forced: false, threads: [], composer: null };
+  const opts = {
+    context: 3,
+    fullContext: false,
+    expandedGaps: new Set<string>(),
+    hideReviewed: false,
+    collapsed: false,
+    forced: false,
+    threads: [],
+    composer: null,
+  };
   const rowsOf = (p: string, oldLines: string[] = [], newLines: string[] = []) =>
     fileRows(files.find((f) => f.path === p) as unknown as FileEntry, by.get(p) as unknown as FileDetail, oldLines, newLines, opts).rows;
   const kinds = (rows: Row[]) => rows.map((r) => r.t);

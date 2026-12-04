@@ -18,7 +18,8 @@ export function dataDir(): string {
   const share = process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share");
   // the data of an install from before the rename to preview stays where it is (it holds absolute paths into it)
   const legacy = path.join(share, "review");
-  const dir = env("DATA_DIR") || (existsSync(path.join(legacy, "review.db")) && !existsSync(path.join(share, "preview")) ? legacy : path.join(share, "preview"));
+  const dir =
+    env("DATA_DIR") || (existsSync(path.join(legacy, "review.db")) && !existsSync(path.join(share, "preview")) ? legacy : path.join(share, "preview"));
   mkdirSync(dir, { recursive: true });
   return dir;
 }
@@ -223,10 +224,14 @@ export function getDb(): DB {
     if (!cols.some((c) => c.name === column)) db.exec(`alter table ${table} add column ${column} ${def}`);
   }
   // Sessions started by agent jobs before spawned_sessions existed.
-  for (const r of db.prepare("select review_id, agent_sessions from threads where agent_sessions != '{}'").all() as { review_id: number; agent_sessions: string }[]) {
+  for (const r of db.prepare("select review_id, agent_sessions from threads where agent_sessions != '{}'").all() as {
+    review_id: number;
+    agent_sessions: string;
+  }[]) {
     try {
       for (const sid of Object.values(JSON.parse(r.agent_sessions) as Record<string, string>))
-        if (/^[0-9a-f-]{36}$/.test(sid)) db.prepare("insert or ignore into spawned_sessions (session_id, review_id, created_at) values (?, ?, ?)").run(sid, r.review_id, Date.now());
+        if (/^[0-9a-f-]{36}$/.test(sid))
+          db.prepare("insert or ignore into spawned_sessions (session_id, review_id, created_at) values (?, ?, ?)").run(sid, r.review_id, Date.now());
     } catch {
       /* ignore malformed */
     }
@@ -239,13 +244,19 @@ export function now(): number {
 }
 
 export function q<T = Record<string, unknown>>(sql: string, ...params: unknown[]): T[] {
-  return getDb().prepare(sql).all(...(params as never[])) as T[];
+  return getDb()
+    .prepare(sql)
+    .all(...(params as never[])) as T[];
 }
 export function q1<T = Record<string, unknown>>(sql: string, ...params: unknown[]): T | undefined {
-  return getDb().prepare(sql).get(...(params as never[])) as T | undefined;
+  return getDb()
+    .prepare(sql)
+    .get(...(params as never[])) as T | undefined;
 }
 export function exec(sql: string, ...params: unknown[]): { lastInsertRowid: number; changes: number } {
-  const r = getDb().prepare(sql).run(...(params as never[]));
+  const r = getDb()
+    .prepare(sql)
+    .run(...(params as never[]));
   return { lastInsertRowid: Number(r.lastInsertRowid), changes: Number(r.changes) };
 }
 export function tx<T>(fn: () => T): T {

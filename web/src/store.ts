@@ -180,7 +180,20 @@ let events: EventSource | null = null;
 export async function openReview(id: number) {
   const token = ++loadToken;
   events?.close();
-  setState({ ...initial, ws: state.ws, sidebar: state.sidebar, sidebarWidth: state.sidebarWidth, panelWidth: state.panelWidth, panel: state.panel, wrap: state.wrap, mdRendered: state.mdRendered, defaultAgent: state.defaultAgent, showProv: state.showProv, provChips: state.provChips, reviewId: id });
+  setState({
+    ...initial,
+    ws: state.ws,
+    sidebar: state.sidebar,
+    sidebarWidth: state.sidebarWidth,
+    panelWidth: state.panelWidth,
+    panel: state.panel,
+    wrap: state.wrap,
+    mdRendered: state.mdRendered,
+    defaultAgent: state.defaultAgent,
+    showProv: state.showProv,
+    provChips: state.provChips,
+    reviewId: id,
+  });
   provQueue.length = 0;
   try {
     const [{ review, revisions }, agents, templates] = await Promise.all([api.review(id), api.agents(), api.templates()]);
@@ -282,7 +295,15 @@ function connectEvents(id: number) {
 
 export async function gotoRevision(seq: number, compare: number | null = state.compare) {
   provQueue.length = 0;
-  setState({ rev: seq, compare: compare !== null && compare >= seq ? null : compare, newRevision: null, details: new Map(), prov: new Map(), cursor: null, anchor: null });
+  setState({
+    rev: seq,
+    compare: compare !== null && compare >= seq ? null : compare,
+    newRevision: null,
+    details: new Map(),
+    prov: new Map(),
+    cursor: null,
+    anchor: null,
+  });
   await Promise.all([loadFiles(), loadThreads()]);
 }
 
@@ -571,7 +592,16 @@ export async function submitComment(target: ComposerTarget, body: string, mode?:
   const s = state;
   if (!s.reviewId || !body.trim()) return;
   try {
-    await api.createThread(s.reviewId, { rev: s.rev, path: target.path, side: target.side, lineStart: target.lineStart, lineEnd: target.lineEnd, body, mode, github_review: githubReview || undefined });
+    await api.createThread(s.reviewId, {
+      rev: s.rev,
+      path: target.path,
+      side: target.side,
+      lineStart: target.lineStart,
+      lineEnd: target.lineEnd,
+      body,
+      mode,
+      github_review: githubReview || undefined,
+    });
     setState({ composer: null });
     await Promise.all([loadThreads(), loadJobs()]);
   } catch (e) {
@@ -591,7 +621,13 @@ export function deliveredToTarget(info: SessionsInfo | null): number {
   return t ? (info?.deliveredBy?.[t.sid] ?? 0) : 0;
 }
 
-export async function reply(threadId: number, body: string, mode?: string, github = false, opts: { verbatim?: boolean; replacesDraft?: string; github_review?: boolean } = {}) {
+export async function reply(
+  threadId: number,
+  body: string,
+  mode?: string,
+  github = false,
+  opts: { verbatim?: boolean; replacesDraft?: string; github_review?: boolean } = {},
+) {
   try {
     await api.reply(threadId, body, mode, github, opts);
     if (github) toast("Posted on GitHub", "ok");
@@ -724,7 +760,16 @@ export async function explain(template: string, agent: string, target: ComposerT
   const s = state;
   if (!s.reviewId) return;
   try {
-    await api.explain(s.reviewId, { rev: s.rev, template, agent, path: target.path, side: target.side, lineStart: target.lineStart, lineEnd: target.lineEnd, question });
+    await api.explain(s.reviewId, {
+      rev: s.rev,
+      template,
+      agent,
+      path: target.path,
+      side: target.side,
+      lineStart: target.lineStart,
+      lineEnd: target.lineEnd,
+      question,
+    });
     const tpl = s.templates.find((t) => t.id === template);
     toast(`Asked @${agent}: ${tpl?.label ?? template}`, "ok");
     if (!target.path) setState({ panel: "overview", sidebar: state.sidebar });
@@ -811,7 +856,12 @@ export function noteVisibleFiles(paths: string[]) {
 
 /** Provenance for the first files of the change, so the Session tab can count lines per turn (bounded). */
 export function ensureProvForSessionTab() {
-  ensureProv(state.files.filter((f) => !f.generated && !f.binary && !f.large).slice(0, 200).map((f) => f.path));
+  ensureProv(
+    state.files
+      .filter((f) => !f.generated && !f.binary && !f.large)
+      .slice(0, 200)
+      .map((f) => f.path),
+  );
 }
 
 /** Recompute provenance for every file that has it (after a session's turn ended). */
@@ -829,7 +879,10 @@ export function cycleProvChips() {
   savePref("provChips", provChips);
   setState({ provChips });
   if (!state.showProv) toggleProv();
-  toast(provChips === "full" ? "Turn chips: full labels" : provChips === "short" ? "Turn chips: short (T26)" : "Turn chips hidden (the gutter stripe stays)", "info");
+  toast(
+    provChips === "full" ? "Turn chips: full labels" : provChips === "short" ? "Turn chips: short (T26)" : "Turn chips hidden (the gutter stripe stays)",
+    "info",
+  );
 }
 
 export function toggleProv() {

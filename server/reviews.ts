@@ -430,7 +430,19 @@ export async function refreshFromGithub(review: ReviewRow) {
       const base = (await git.revParse(`${prefix}/base`)) ? [`^${prefix}/base`] : [];
       const ahead = head === info.headRefOid ? 0 : await count(head, `^${info.headRefOid}`, ...base);
       const behind = head === info.headRefOid ? 0 : await count(`${head}..${info.headRefOid}`);
-      status = { ...(old ?? { local: false }), state: info.state ?? null, draft: !!info.isDraft, url: info.url, prHead: info.headRefOid, head, ahead, behind, diverged: ahead > 0 && behind > 0, author, at: now() };
+      status = {
+        ...(old ?? { local: false }),
+        state: info.state ?? null,
+        draft: !!info.isDraft,
+        url: info.url,
+        prHead: info.headRefOid,
+        head,
+        ahead,
+        behind,
+        diverged: ahead > 0 && behind > 0,
+        author,
+        at: now(),
+      };
     }
     exec("update reviews set pr_status = ? where id = ?", JSON.stringify(status), review.id);
     publish({ type: "review", reviewId: review.id });
@@ -508,7 +520,8 @@ export async function startReview(input: StartReviewInput): Promise<StartReviewR
   if (!input.path || !path.isAbsolute(input.path)) throw new HttpError(400, "path (absolute) required");
   const title = input.title?.trim();
   if (title && (title.length > MAX_PR_TITLE || /[\r\n]/.test(title))) throw new HttpError(400, `The title must be one line of 1–${MAX_PR_TITLE} characters.`);
-  if ((input.description?.length ?? 0) > MAX_PR_BODY) throw new HttpError(400, `The description is ${input.description!.length} characters; GitHub takes at most ${MAX_PR_BODY}.`);
+  if ((input.description?.length ?? 0) > MAX_PR_BODY)
+    throw new HttpError(400, `The description is ${input.description!.length} characters; GitHub takes at most ${MAX_PR_BODY}.`);
   const top = await toplevel(input.path);
   // one at a time per checkout: two calls must not start two reviews
   const run = (starting.get(top) ?? Promise.resolve(null)).catch(() => null).then(() => startReviewNow(top, input));
@@ -599,15 +612,20 @@ export function setPrDescription(review: ReviewRow, input: { title?: string; bod
   if (review.source !== "local") throw new HttpError(409, "This is a review of a pull request on GitHub: its description is edited there.");
   if (hasPr(review)) throw new HttpError(409, `The pull request is open (${review.pr_url}): its description is edited on GitHub.`);
   const title = input.title?.trim();
-  if (title !== undefined && (!title || title.length > MAX_PR_TITLE || /[\r\n]/.test(title))) throw new HttpError(400, `The title must be one line of 1–${MAX_PR_TITLE} characters.`);
+  if (title !== undefined && (!title || title.length > MAX_PR_TITLE || /[\r\n]/.test(title)))
+    throw new HttpError(400, `The title must be one line of 1–${MAX_PR_TITLE} characters.`);
   const body = input.body === undefined ? undefined : input.body.replace(/\r\n/g, "\n").replace(/\s+$/, "");
-  if (body !== undefined && body.length > MAX_PR_BODY) throw new HttpError(400, `The description is ${body.length} characters; GitHub takes at most ${MAX_PR_BODY}.`);
+  if (body !== undefined && body.length > MAX_PR_BODY)
+    throw new HttpError(400, `The description is ${body.length} characters; GitHub takes at most ${MAX_PR_BODY}.`);
   // nothing changes: not an edit (saving unchanged text in preview must not lock the session out)
   const sameTitle = title === undefined || (title === review.title && !!review.title_by);
   const sameBody = body === undefined || body === (review.description ?? "");
   if (sameTitle && sameBody) return review;
   if (input.author !== "me" && review.description_by === "me" && !input.force)
-    throw new HttpError(409, "The reviewer edited the pull request's title or description: start from their version (get_pr_description), and say you did (replace_reviewer_edit).");
+    throw new HttpError(
+      409,
+      "The reviewer edited the pull request's title or description: start from their version (get_pr_description), and say you did (replace_reviewer_edit).",
+    );
   const t = now();
   exec(
     "update reviews set title = coalesce(?, title), title_by = case when ? then ? else title_by end, description = case when ? then ? else description end, description_by = ?, description_at = ?, updated_at = ? where id = ?",
@@ -639,7 +657,14 @@ export function mirrorPrDescription(review: ReviewRow, info: PrInfo) {
     const differs = norm(review.description) !== norm(info.body) || (review.title_by !== null && norm(review.title) !== norm(info.title));
     draft = hadDraft && differs ? JSON.stringify({ title: review.title, body: review.description ?? "" }) : null;
   }
-  exec("update reviews set title = ?, title_by = 'github', description = ?, description_by = 'github', description_at = ?, description_draft = ? where id = ?", title, info.body || null, now(), draft, review.id);
+  exec(
+    "update reviews set title = ?, title_by = 'github', description = ?, description_by = 'github', description_at = ?, description_draft = ? where id = ?",
+    title,
+    info.body || null,
+    now(),
+    draft,
+    review.id,
+  );
   publish({ type: "review", reviewId: review.id });
 }
 
@@ -1033,7 +1058,14 @@ export function threadComments(threadId: number): CommentRow[] {
 
 export function addComment(threadId: number, author: string, body: string, jobId: number | null = null): CommentRow {
   const t = now();
-  const { lastInsertRowid } = exec("insert into comments (thread_id, author, body, job_id, created_at) values (?, ?, ?, ?, ?)", threadId, author, body, jobId, t);
+  const { lastInsertRowid } = exec(
+    "insert into comments (thread_id, author, body, job_id, created_at) values (?, ?, ?, ?, ?)",
+    threadId,
+    author,
+    body,
+    jobId,
+    t,
+  );
   exec("update threads set updated_at = ? where id = ?", t, threadId);
   return q1<CommentRow>("select * from comments where id = ?", lastInsertRowid)!;
 }
@@ -1073,12 +1105,15 @@ export async function threadsFor(review: ReviewRow, seq: number | null): Promise
   ))
     drafts.set(d.thread_id, { author: d.author, body: d.body, text: d.text, inline: !!d.inline, created_at: d.created_at, updated_at: d.updated_at });
   const pending = new Map(
-    q<{ comment_id: number; state: "pending" | "posted"; error: string | null }>("select comment_id, state, error from github_pending where review_id = ?", review.id).map((p) => [p.comment_id, p]),
+    q<{ comment_id: number; state: "pending" | "posted"; error: string | null }>(
+      "select comment_id, state, error from github_pending where review_id = ?",
+      review.id,
+    ).map((p) => [p.comment_id, p]),
   );
   const byThread = new Map<number, CommentRow[]>();
   for (const c of comments) {
     const p = pending.get(c.id);
-    if (p) (c.gh_pending = p.state, (c.gh_error = p.error));
+    if (p) ((c.gh_pending = p.state), (c.gh_error = p.error));
     let a = byThread.get(c.thread_id);
     if (!a) byThread.set(c.thread_id, (a = []));
     a.push(c);
@@ -1112,7 +1147,14 @@ export async function threadsFor(review: ReviewRow, seq: number | null): Promise
       }
       outdated = !anchor || !!anchor.approx;
     }
-    out.push({ ...t, comments: byThread.get(t.id) ?? [], anchor, outdated, jobs: jobs.filter((j) => j.thread_id === t.id), github_draft: drafts.get(t.id) ?? null });
+    out.push({
+      ...t,
+      comments: byThread.get(t.id) ?? [],
+      anchor,
+      outdated,
+      jobs: jobs.filter((j) => j.thread_id === t.id),
+      github_draft: drafts.get(t.id) ?? null,
+    });
   }
   return out;
 }

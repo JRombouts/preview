@@ -55,8 +55,15 @@ const DIST = env("WEB_DIR") ? path.resolve(env("WEB_DIR")!) : path.join(ROOT, "d
 const num = (v: string | undefined | null) => (v == null || v === "" ? null : Number(v));
 /** File extensions the diff previews as images (web/src/rows.ts IMAGE_EXT), and the type they are served as. */
 const IMAGE_TYPES: Record<string, string> = {
-  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif",
-  bmp: "image/bmp", ico: "image/x-icon", svg: "image/svg+xml",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  avif: "image/avif",
+  bmp: "image/bmp",
+  ico: "image/x-icon",
+  svg: "image/svg+xml",
 };
 const bool = (v: string | undefined | null) => v === "1" || v === "true";
 
@@ -83,7 +90,12 @@ export function createApp(opts: AppOptions = {}) {
           ? ((await whoisLogin(String(getConnInfo(c).remote.address ?? "").replace(/^::ffff:/, ""))) ?? "")
           : (c.req.header("tailscale-user-login") ?? "").toLowerCase();
       if (!login || !remoteUsers.has(login)) {
-        return c.text(login ? `Tailscale user ${login} is not allowed to use this review server.` : "Tailscale identity required (tagged and unknown devices are not allowed).", 403);
+        return c.text(
+          login
+            ? `Tailscale user ${login} is not allowed to use this review server.`
+            : "Tailscale identity required (tagged and unknown devices are not allowed).",
+          403,
+        );
       }
     }
     const host = (c.req.header("host") ?? "").replace(/:\d+$/, "");
@@ -113,7 +125,15 @@ export function createApp(opts: AppOptions = {}) {
     const session = typeof b.session === "string" && /^[0-9a-f-]{36}$/.test(b.session) ? b.session : null;
     const author = typeof b.author === "string" && /^[a-z][\w-]{0,39}$/i.test(b.author) && b.author !== "me" ? b.author : "session";
     const text = (v: unknown) => (typeof v === "string" && v.trim() ? v : undefined); // checked (not cut) by setPrDescription
-    const r = await startReview({ path: str(b.path, 4096), base: str(b.base, 200), title: text(b.title), description: text(b.description), author, cause: str(b.cause, 200), session });
+    const r = await startReview({
+      path: str(b.path, 4096),
+      base: str(b.base, 200),
+      title: text(b.title),
+      description: text(b.description),
+      author,
+      cause: str(b.cause, 200),
+      session,
+    });
     const v = r.revision;
     return c.json({
       id: r.review.id,
@@ -138,7 +158,8 @@ export function createApp(opts: AppOptions = {}) {
   app.put("/api/reviews/:id/description", async (c) => {
     const r = getReview(Number(c.req.param("id")));
     const b = await c.req.json();
-    if (b.author !== undefined && !(typeof b.author === "string" && /^[a-z][\w-]{0,39}$/i.test(b.author))) throw new HttpError(400, "author: a name like session (letters, digits, - and _)");
+    if (b.author !== undefined && !(typeof b.author === "string" && /^[a-z][\w-]{0,39}$/i.test(b.author)))
+      throw new HttpError(400, "author: a name like session (letters, digits, - and _)");
     const author: string = b.author ?? "me";
     const opt = (v: unknown) => (typeof v === "string" ? v : undefined);
     return c.json({ review: setPrDescription(r, { title: opt(b.title), body: opt(b.body), author, force: b.force === true }) });
@@ -160,16 +181,24 @@ export function createApp(opts: AppOptions = {}) {
     let gone = false;
     c.req.raw.signal?.addEventListener("abort", () => {
       gone = true;
-      console.error(`[preview] ${new Date().toISOString()} refresh #${r.id}${body.github ? " (github)" : ""}: client went away after ${Date.now() - t0} ms ${via}`);
+      console.error(
+        `[preview] ${new Date().toISOString()} refresh #${r.id}${body.github ? " (github)" : ""}: client went away after ${Date.now() - t0} ms ${via}`,
+      );
     });
     try {
       const res = body.github ? await syncGithub(r, cause) : { ...(await snapshot(r, cause ?? "refresh")), comments: undefined, pr: undefined };
-      const pr = res.pr ? `, ${res.pr.ahead} ahead/${res.pr.behind} behind GitHub${res.pr.diverged ? " (diverged)" : ""}${res.pr.local ? "" : " (no local branch)"}` : "";
+      const pr = res.pr
+        ? `, ${res.pr.ahead} ahead/${res.pr.behind} behind GitHub${res.pr.diverged ? " (diverged)" : ""}${res.pr.local ? "" : " (no local branch)"}`
+        : "";
       if (body.github || Date.now() - t0 > 3000)
-        console.error(`[preview] ${new Date().toISOString()} refresh #${r.id}${body.github ? " (github)" : ""}: r${res.revision.seq}${res.created ? " new" : ""}${pr}, comments ${JSON.stringify(res.comments ?? null)}, ${Date.now() - t0} ms ${via}${gone ? " (client gone)" : ""}`);
+        console.error(
+          `[preview] ${new Date().toISOString()} refresh #${r.id}${body.github ? " (github)" : ""}: r${res.revision.seq}${res.created ? " new" : ""}${pr}, comments ${JSON.stringify(res.comments ?? null)}, ${Date.now() - t0} ms ${via}${gone ? " (client gone)" : ""}`,
+        );
       return c.json({ seq: res.revision.seq, created: res.created, comments: res.comments ?? null, pr: res.pr ?? null });
     } catch (e) {
-      console.error(`[preview] ${new Date().toISOString()} refresh #${r.id}${body.github ? " (github)" : ""} failed after ${Date.now() - t0} ms ${via}: ${(e as Error).message}`);
+      console.error(
+        `[preview] ${new Date().toISOString()} refresh #${r.id}${body.github ? " (github)" : ""} failed after ${Date.now() - t0} ms ${via}: ${(e as Error).message}`,
+      );
       throw e;
     }
   });
@@ -301,7 +330,8 @@ export function createApp(opts: AppOptions = {}) {
     if (b.ack) ackInbox(b.cwd, session, res.cursor);
     // the back-channel is worth watching: what each session was offered
     const items = res.reviews.map((x) => `#${x.id}:${x.threads.length}t/${x.patches.length}p`).join(" ");
-    if (items || b.ack) console.error(`[preview] ${new Date().toISOString()} inbox ${session ?? "-"} ${b.cwd}: ${items || "nothing"}${b.ack ? " (acked)" : ""}`);
+    if (items || b.ack)
+      console.error(`[preview] ${new Date().toISOString()} inbox ${session ?? "-"} ${b.cwd}: ${items || "nothing"}${b.ack ? " (acked)" : ""}`);
     return c.json(res);
   });
   app.post("/api/inbox/ack", async (c) => {
@@ -420,7 +450,10 @@ export function createApp(opts: AppOptions = {}) {
     const r = getReview(Number(c.req.param("id")));
     const b = await c.req.json();
     // the plan the reviewer saw (GET …/github-review: prHead and each item): only exactly that goes out
-    if (!Array.isArray(b.expected) || !b.expected.every((i: unknown) => i && typeof i === "object" && Number.isInteger((i as { comment_id?: unknown }).comment_id)))
+    if (
+      !Array.isArray(b.expected) ||
+      !b.expected.every((i: unknown) => i && typeof i === "object" && Number.isInteger((i as { comment_id?: unknown }).comment_id))
+    )
       throw new HttpError(400, "expected: the plan's items as you saw them");
     const prHead = typeof b.prHead === "string" ? b.prHead : null;
     return c.json(await submitGithubReview(r, { event: b.event as ReviewEvent, body: String(b.body ?? ""), prHead, expected: b.expected }));

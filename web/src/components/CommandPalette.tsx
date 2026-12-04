@@ -54,6 +54,8 @@ export function CommandPalette() {
       setSel(0);
       input.current?.focus();
     }
+    // the query is taken once, on opening: typing afterwards must not reset it
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [palette.open, palette.mode]);
 
   const target = useMemo(() => (palette.open && palette.mode === "explain" ? actionTarget().comment : null), [palette.open, palette.mode]);
@@ -215,7 +217,7 @@ export function CommandPalette() {
         <div className="plist" ref={list}>
           {ranked.length === 0 && <div className="pempty muted">No matches</div>}
           {ranked.map((it, i) => {
-            const head = it.section !== lastSection ? ((lastSection = it.section), <div className="psection">{it.section}</div>) : null;
+            const head = it.section !== lastSection ? ((lastSection = it.section), (<div className="psection">{it.section}</div>)) : null;
             return (
               <div key={it.id}>
                 {head}
@@ -275,7 +277,8 @@ export function HelpOverlay() {
         </div>
         <p className="muted small">
           Everything is also in the command palette (<kbd>{formatKey("Mod+k")}</kbd>). Lines get a coloured bar: <span className="legend st-u" /> not reviewed,{" "}
-          <span className="legend st-n" /> new since your review, <span className="legend st-seen" /> seen but not marked, <span className="legend st-r" /> reviewed.
+          <span className="legend st-n" /> new since your review, <span className="legend st-seen" /> seen but not marked, <span className="legend st-r" />{" "}
+          reviewed.
         </p>
       </div>
     </div>

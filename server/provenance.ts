@@ -134,7 +134,10 @@ export function turnLabel(t: Turn): string {
   const first = (t.prompt.split("\n").find((l) => l.trim()) ?? t.prompt).trim();
   let label = first;
   if (first.length < 40 || (TERSE.test(first) && first.length < 70)) {
-    const fin = (t.texts[t.texts.length - 1] ?? "").replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim();
+    const fin = (t.texts[t.texts.length - 1] ?? "")
+      .replace(/[*_`#>]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
     const sentence = /^(.{20,160}?[.!?])(\s|$)/.exec(fin)?.[1] ?? fin.slice(0, 160);
     if (sentence) label = `${first.length < 40 ? first + " → " : ""}${sentence}`;
   }
@@ -143,7 +146,10 @@ export function turnLabel(t: Turn): string {
 
 /** first sentence of what Claude said at the end of the turn */
 export function turnSummary(t: Turn): string {
-  const fin = (t.texts[t.texts.length - 1] ?? "").replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim();
+  const fin = (t.texts[t.texts.length - 1] ?? "")
+    .replace(/[*_`#>]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
   return /^(.{20,200}?[.!?])(\s|$)/.exec(fin)?.[1] ?? fin.slice(0, 200);
 }
 
@@ -170,7 +176,6 @@ interface Cand {
   ts: number;
   onBranch: boolean;
 }
-
 
 export interface ProvCtx {
   review: ReviewRow;
@@ -238,7 +243,10 @@ export async function makeProvCtx(review: ReviewRow, rev: RevisionRow, revs: Rev
   let historyFrom = Math.min(...sessions.linked.map((l) => l.index.firstTs ?? Infinity));
   if (!Number.isFinite(historyFrom) && blameDir && rev.head_commit) {
     const out = await gitOut(blameDir, ["log", "--format=%at", `${rev.base_commit}..${rev.head_commit}`]);
-    const times = (out ?? "").split("\n").filter(Boolean).map((x) => Number(x) * 1000);
+    const times = (out ?? "")
+      .split("\n")
+      .filter(Boolean)
+      .map((x) => Number(x) * 1000);
     historyFrom = times.length ? Math.min(...times) : 0;
   }
   if (!Number.isFinite(historyFrom)) historyFrom = 0;
@@ -269,7 +277,9 @@ async function blameRepo(review: ReviewRow, rev: RevisionRow, sessions: ReviewSe
   const dirs = [review.repo_path, ...sessions.linked.map((l) => l.repo?.top).filter((d): d is string => !!d)];
   let found: string | null = null;
   for (const d of [...new Set(dirs)]) {
-    const partial = (await gitOut(d, ["config", "--get", "remote.origin.promisor"]))?.trim() === "true" || !!(await gitOut(d, ["config", "--get", "extensions.partialclone"]))?.trim();
+    const partial =
+      (await gitOut(d, ["config", "--get", "remote.origin.promisor"]))?.trim() === "true" ||
+      !!(await gitOut(d, ["config", "--get", "extensions.partialclone"]))?.trim();
     if (partial) continue;
     if ((await gitOut(d, ["cat-file", "-e", `${rev.head_commit}^{commit}`])) !== null) {
       found = d;
@@ -300,7 +310,20 @@ function firstSeen(dir: string, file: string, since: number): Promise<Map<string
   const hit = historyCache.get(key);
   if (hit && Date.now() - hit.at < 60_000) return hit.p;
   const p = (async () => {
-    const out = await gitOut(dir, ["log", "--all", "--reflog", `--since=@${Math.floor(since / 1000) - 86400}`, "--no-abbrev", "--format=C%x09%H%x09%at%x09%s", "--raw", "--no-renames", "-n", "400", "--", file]);
+    const out = await gitOut(dir, [
+      "log",
+      "--all",
+      "--reflog",
+      `--since=@${Math.floor(since / 1000) - 86400}`,
+      "--no-abbrev",
+      "--format=C%x09%H%x09%at%x09%s",
+      "--raw",
+      "--no-renames",
+      "-n",
+      "400",
+      "--",
+      file,
+    ]);
     if (out === null) return null;
     const versions = new Map<string, FirstSeen>();
     let cur: FirstSeen | null = null;
@@ -350,9 +373,21 @@ function revAttr(pc: ProvCtx, seq: number): AttrDTO | null {
     if (m) {
       const job = q1<{ thread_id: number | null }>("select thread_id from jobs where id = ?", Number(m[2]));
       const ask = job?.thread_id
-        ? q1<{ body: string }>("select body from comments where thread_id = ? and author = 'me' and created_at <= ? order by id desc limit 1", job.thread_id, r.created_at)?.body
+        ? q1<{ body: string }>(
+            "select body from comments where thread_id = ? and author = 'me' and created_at <= ? order by id desc limit 1",
+            job.thread_id,
+            r.created_at,
+          )?.body
         : null;
-      a = { key: `j:${m[2]}`, kind: "job", label: ask ? ask.split("\n")[0].slice(0, 140) : `@${m[1]} job ${m[2]}`, ts: r.created_at, job: Number(m[2]), rev: seq, session: `@${m[1]} (job ${m[2]})` };
+      a = {
+        key: `j:${m[2]}`,
+        kind: "job",
+        label: ask ? ask.split("\n")[0].slice(0, 140) : `@${m[1]} job ${m[2]}`,
+        ts: r.created_at,
+        job: Number(m[2]),
+        rev: seq,
+        session: `@${m[1]} (job ${m[2]})`,
+      };
     } else if (/^before T\d+/.test(r.cause)) {
       a = { key: `r:${seq}`, kind: "rev", label: "edits made between agent turns", ts: r.created_at, rev: seq };
     } else if (pc.sameCheckout.length) {
@@ -430,7 +465,13 @@ function turnFor(pc: ProvCtx, fs: { time: number; prevTime: number }, file: stri
     if (x.t.start > hi) break;
     if ((x.t.end ?? x.t.last) + 60_000 < lo) continue;
     const top = pc.sessions.linked.find((l) => l.index === x.s)?.repo?.top;
-    const rank = x.t.edits.some((e) => (top ? e.file === `${top}/${file}` : e.file.endsWith("/" + file))) ? 3 : x.t.writes.has(base) ? 2 : x.t.mentions.has(base) ? 1 : 0;
+    const rank = x.t.edits.some((e) => (top ? e.file === `${top}/${file}` : e.file.endsWith("/" + file)))
+      ? 3
+      : x.t.writes.has(base)
+        ? 2
+        : x.t.mentions.has(base)
+          ? 1
+          : 0;
     if (!rank) continue;
     if (!best || rank > best.rank || (rank === best.rank && x.t.start >= best.x.t.start)) best = { x, rank };
   }

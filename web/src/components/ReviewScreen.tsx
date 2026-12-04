@@ -30,8 +30,19 @@ export function ReviewScreen({ id }: { id: number }) {
     window.addEventListener("resize", fit);
     return () => window.removeEventListener("resize", fit);
   }, []);
-  if (error) return <div className="center"><p className="err">{error}</p><a href="#/">← all reviews</a></div>;
-  if (!review) return <div className="center"><div className="spinner big" /></div>;
+  if (error)
+    return (
+      <div className="center">
+        <p className="err">{error}</p>
+        <a href="#/">← all reviews</a>
+      </div>
+    );
+  if (!review)
+    return (
+      <div className="center">
+        <div className="spinner big" />
+      </div>
+    );
   return (
     <div className="screen">
       <TopBar />
@@ -114,7 +125,11 @@ function TopBar() {
       )}
       <span className="spacer" />
       {next.label && (
-        <button className={`mini next-btn ${next.step === "wait" ? "" : "primary"}`} onClick={openNextSteps} title="What to do now that you have reviewed (Overview → Next steps)">
+        <button
+          className={`mini next-btn ${next.step === "wait" ? "" : "primary"}`}
+          onClick={openNextSteps}
+          title="What to do now that you have reviewed (Overview → Next steps)"
+        >
           {next.step === "wait" && next.target?.busy ? <span className="spinner" /> : null} {next.label} ▸
         </button>
       )}
@@ -132,7 +147,11 @@ function TopBar() {
           {pct}%{progress.fresh ? <span className="badge new">{progress.fresh} new</span> : null}
         </span>
       )}
-      {compare !== null && <span className="tag cmp">interdiff r{compare} → r{rev} (read-only)</span>}
+      {compare !== null && (
+        <span className="tag cmp">
+          interdiff r{compare} → r{rev} (read-only)
+        </span>
+      )}
       <button className="mini" onClick={() => setState({ palette: { open: true, mode: "all", query: "" } })} title="Command palette">
         <kbd>{formatKey("Mod+k")}</kbd>
       </button>

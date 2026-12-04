@@ -58,7 +58,10 @@ function App() {
 // render once the home directory is known (paths under it show as ~/…); a failed lookup just shows full paths
 void fetch("/api/info")
   .then((r) => (r.ok ? r.json() : null))
-  .then((i: { home?: string } | null) => setHome(i?.home ?? null), () => {})
+  .then(
+    (i: { home?: string } | null) => setHome(i?.home ?? null),
+    () => {},
+  )
   .finally(() =>
     createRoot(document.getElementById("root")!).render(
       <StrictMode>

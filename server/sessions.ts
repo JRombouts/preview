@@ -149,7 +149,8 @@ const MAX_TEXTS = 8;
 const MAX_BASH = 40;
 
 /** shell commands that (probably) write files */
-const WRITE_CMD = /write_text|\.write\(|open\([^)]*["'][wa]|sed\s+-[a-z]*i|perl\s+-[a-z]*i|cat\s*>|\btee\b|>\s*[\w./]+\.\w|apply_patch|git apply|\bpatch\b|\.replace\(|\bmv\b|\bcp\b/;
+const WRITE_CMD =
+  /write_text|\.write\(|open\([^)]*["'][wa]|sed\s+-[a-z]*i|perl\s+-[a-z]*i|cat\s*>|\btee\b|>\s*[\w./]+\.\w|apply_patch|git apply|\bpatch\b|\.replace\(|\bmv\b|\bcp\b/;
 
 /** path-like tokens with an extension, e.g. src/gav/calibration/intrinsics.py */
 const FILE_TOKEN = /([\w./-]+\.[A-Za-z][\w]{0,7})\b/g;
@@ -237,7 +238,8 @@ function recordEdit(s: SessionIndex, turn: Turn, id: string, tool: string, input
   } else if (tool === "Edit" && typeof input.new_string === "string") {
     const old = typeof input.old_string === "string" ? input.old_string : "";
     added = addedLines(old, input.new_string);
-    if (typeof known === "string" && old && known.includes(old)) s.known.set(file, input.replace_all ? known.split(old).join(input.new_string) : known.replace(old, () => input.new_string));
+    if (typeof known === "string" && old && known.includes(old))
+      s.known.set(file, input.replace_all ? known.split(old).join(input.new_string) : known.replace(old, () => input.new_string));
     else s.known.set(file, null);
   } else if (tool === "MultiEdit" && Array.isArray(input.edits)) {
     const set = new Set<string>();
@@ -387,7 +389,8 @@ function parseSubagentLine(s: SessionIndex, known: Map<string, string | null>, l
   s.known = known;
   try {
     for (const c of Array.isArray(e.message?.content) ? e.message.content : [])
-      if (c?.type === "tool_use" && (c.name === "Edit" || c.name === "Write" || c.name === "MultiEdit")) recordEdit(s, turn, "", `${c.name} (subagent)`.replace(" (subagent)", ""), c.input, ts);
+      if (c?.type === "tool_use" && (c.name === "Edit" || c.name === "Write" || c.name === "MultiEdit"))
+        recordEdit(s, turn, "", `${c.name} (subagent)`.replace(" (subagent)", ""), c.input, ts);
   } finally {
     s.known = saved;
   }
@@ -572,7 +575,14 @@ export async function repoIdentity(cwd: string): Promise<RepoId | null> {
       /* keep */
     }
     const remotes = (await git(cwd, ["config", "--get-regexp", "^remote\\..*\\.url$"])) ?? "";
-    const slugs = [...new Set(remotes.split("\n").map((l) => slugOf(l.split(/\s+/)[1] ?? "")).filter((x): x is string => !!x))];
+    const slugs = [
+      ...new Set(
+        remotes
+          .split("\n")
+          .map((l) => slugOf(l.split(/\s+/)[1] ?? ""))
+          .filter((x): x is string => !!x),
+      ),
+    ];
     const roots = ((await git(cwd, ["rev-list", "--max-parents=0", "HEAD"])) ?? "").split("\n").filter(Boolean);
     id = { top, common, slugs, roots };
   }
@@ -636,7 +646,12 @@ function spawnedIds(): Set<string> {
 }
 
 function overrides(reviewId: number): Map<string, "pinned" | "hidden"> {
-  return new Map(q<{ session_id: string; state: "pinned" | "hidden" }>("select session_id, state from review_sessions where review_id = ?", reviewId).map((r) => [r.session_id, r.state]));
+  return new Map(
+    q<{ session_id: string; state: "pinned" | "hidden" }>("select session_id, state from review_sessions where review_id = ?", reviewId).map((r) => [
+      r.session_id,
+      r.state,
+    ]),
+  );
 }
 
 export async function discoverSessions(input: SessionLinkInput): Promise<{ linked: LinkedSession[]; candidates: CandidateSession[] }> {

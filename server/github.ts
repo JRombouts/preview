@@ -43,7 +43,9 @@ function run(cmd: string, args: string[], cwd?: string, input?: string): Promise
     p.stderr.on("data", (d) => (err += d));
     p.on("error", reject);
     // stdout too on failure: `gh api` prints GitHub's error response there (what was wrong, e.g. which field)
-    p.on("close", (code) => (code === 0 ? resolve(out) : reject(Object.assign(new Error(`${cmd} ${args.join(" ")}: ${err.trim() || "exit " + code}`), { stdout: out }))));
+    p.on("close", (code) =>
+      code === 0 ? resolve(out) : reject(Object.assign(new Error(`${cmd} ${args.join(" ")}: ${err.trim() || "exit " + code}`), { stdout: out })),
+    );
   });
 }
 
@@ -67,7 +69,15 @@ export interface PrInfo {
 }
 
 export async function prView(ref: PrRef): Promise<PrInfo> {
-  const out = await gh(["pr", "view", String(ref.number), "-R", ref.slug, "--json", "number,title,body,url,baseRefName,headRefName,headRefOid,baseRefOid,author,state,isDraft"]);
+  const out = await gh([
+    "pr",
+    "view",
+    String(ref.number),
+    "-R",
+    ref.slug,
+    "--json",
+    "number,title,body,url,baseRefName,headRefName,headRefOid,baseRefOid,author,state,isDraft",
+  ]);
   return JSON.parse(out);
 }
 

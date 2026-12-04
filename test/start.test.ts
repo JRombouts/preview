@@ -22,7 +22,11 @@ after(async () => {
 });
 
 function sh(cwd: string, ...args: string[]) {
-  return execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
+  return execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" },
+  });
 }
 
 function commit(dir: string, file: string, text: string, msg: string) {
@@ -90,8 +94,15 @@ test("start_review: the reviewer's comments reach the session that started it, w
   const { review } = await R.startReview({ path: wt, title: "Fix a", session });
 
   // the session was launched in the main checkout (on main): only the link connects it to the worktree's review
-  assert.deepEqual((await I.reviewsFor(repo, session)).map((r) => r.id), [review.id]);
-  assert.deepEqual((await I.reviewsFor(repo, randomUUID())).map((r) => r.id), [], "another session in the same directory: not this review");
+  assert.deepEqual(
+    (await I.reviewsFor(repo, session)).map((r) => r.id),
+    [review.id],
+  );
+  assert.deepEqual(
+    (await I.reviewsFor(repo, randomUUID())).map((r) => r.id),
+    [],
+    "another session in the same directory: not this review",
+  );
 
   const t = await R.createThread(review, null, { path: "src/a.ts", side: "head", lineStart: 1, lineEnd: 1 });
   R.addComment(t.id, "me", "Why 3?");
@@ -123,7 +134,11 @@ test("POST /api/reviews/start: the link, and errors", async () => {
   const { createApp } = await import("../server/app.ts");
   const app = createApp();
   const post = (body: object) =>
-    app.request("/api/reviews/start", { method: "POST", headers: { host: "localhost:4317", "x-review": "1", "content-type": "application/json" }, body: JSON.stringify(body) });
+    app.request("/api/reviews/start", {
+      method: "POST",
+      headers: { host: "localhost:4317", "x-review": "1", "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
   const { wt } = setup("http", "web");
   commit(wt, "src/a.ts", "export const a = 5;\n", "a = 5");
   const res = await post({ path: wt, title: "Five", session: "not-a-session-id" });
@@ -151,11 +166,16 @@ test("the pull request's description: the session writes it, the reviewer's edit
   const { createApp } = await import("../server/app.ts");
   const app = createApp();
   const req = (method: string, p: string, body?: object) =>
-    app.request(p, { method, headers: { host: "localhost:4317", "x-review": "1", "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+    app.request(p, {
+      method,
+      headers: { host: "localhost:4317", "x-review": "1", "content-type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+    });
   const { wt } = setup("desc", "world");
   commit(wt, "src/a.ts", "export const a = 6;\n", "a = 6");
 
-  const body = "An upload keeps the world frame.\nThe origin stays on the ball spot.\n\n- `fit_rig` fits the rig\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)";
+  const body =
+    "An upload keeps the world frame.\nThe origin stays on the ball spot.\n\n- `fit_rig` fits the rig\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)";
   const s1 = await R.startReview({ path: wt, title: "Upload: keep the world", description: body + "\r\n\n", author: "session" });
   assert.equal(s1.descriptionIgnored, null);
   let r = R.getReview(s1.review.id);
@@ -205,7 +225,11 @@ test("the pull request's description: generated titles, unchanged saves, authors
   const { createApp } = await import("../server/app.ts");
   const app = createApp();
   const put = (id: number, body: object) =>
-    app.request(`/api/reviews/${id}/description`, { method: "PUT", headers: { host: "localhost:4317", "x-review": "1", "content-type": "application/json" }, body: JSON.stringify(body) });
+    app.request(`/api/reviews/${id}/description`, {
+      method: "PUT",
+      headers: { host: "localhost:4317", "x-review": "1", "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
   const { repo, wt } = setup("more", "gen");
   commit(wt, "src/a.ts", "export const a = 8;\n", "a = 8");
   const session = randomUUID();
@@ -232,7 +256,8 @@ test("the pull request's description: generated titles, unchanged saves, authors
   assert.deepEqual((await I.reviewsFor(path.join(tmp), session)).map((x) => x.id).sort(), [r.id, r2.id].sort());
 
   // the pull request opens: posted as drafted leaves no flag; posted otherwise keeps the draft to compare
-  const link = (n: number) => DB.exec("update reviews set gh_slug = 'o/more', pr_number = ?, pr_url = ? where id = ?", n, `https://github.com/o/more/pull/${n}`, r.id);
+  const link = (n: number) =>
+    DB.exec("update reviews set gh_slug = 'o/more', pr_number = ?, pr_url = ? where id = ?", n, `https://github.com/o/more/pull/${n}`, r.id);
   const info = (title: string, body: string) => ({ number: 9, title, body, url: "u", baseRefName: "main", headRefName: "gen", headRefOid: "", baseRefOid: "" });
   link(9);
   R.mirrorPrDescription(R.getReview(r.id), info("Eight", "Body, revised.\r\n"));

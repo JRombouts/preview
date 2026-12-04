@@ -67,8 +67,7 @@ async function details(review: R["getReview"] extends (...a: never[]) => infer T
   return d;
 }
 
-const states = (m: Record<number, { s?: string }>) =>
-  Object.fromEntries(Object.entries(m).map(([k, v]) => [k, v.s ?? "?"]));
+const states = (m: Record<number, { s?: string }>) => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, v.s ?? "?"]));
 
 test("working tree snapshot includes uncommitted and untracked work; no-op refresh makes no revision", async () => {
   const dir = makeRepo();
@@ -90,9 +89,20 @@ test("reviewed lines stay reviewed across unrelated edits; edited lines become '
   assert.deepEqual(Object.keys(d.add).map(Number), [3, 4, 5, 6]);
   assert.ok(Object.values(d.add).every((m) => m.s === "u"));
 
-  await R.addMarks(review, null, [{ path: "src/a.ts", side: "head", all: true, value: true }, { path: "src/a.ts", side: "base", all: true, value: true }], { ws: false });
+  await R.addMarks(
+    review,
+    null,
+    [
+      { path: "src/a.ts", side: "head", all: true, value: true },
+      { path: "src/a.ts", side: "base", all: true, value: true },
+    ],
+    { ws: false },
+  );
   d = await details(review, "src/a.ts");
-  assert.ok(Object.values(d.add).every((m) => m.s === "r"), "all reviewed");
+  assert.ok(
+    Object.values(d.add).every((m) => m.s === "r"),
+    "all reviewed",
+  );
   assert.equal(d.checkpoint, 1);
 
   // "Agent" edits line 5 again and inserts a line after 6.
@@ -108,7 +118,12 @@ test("reviewed lines stay reviewed across unrelated edits; edited lines become '
 
   // Interdiff r1 -> r2 shows exactly the agent's edit.
   const inter = await details(review, "src/a.ts", { compare: 1 });
-  assert.deepEqual(Object.keys(inter.add).map(Number).sort((a, b) => a - b), [5, 7]);
+  assert.deepEqual(
+    Object.keys(inter.add)
+      .map(Number)
+      .sort((a, b) => a - b),
+    [5, 7],
+  );
   assert.deepEqual(Object.keys(inter.del).map(Number), [5]);
 
   // Reverting to exactly the reviewed content restores the reviewed state.
@@ -139,7 +154,15 @@ test("rebase onto a moved base: upstream churn is not flagged and review state s
   editLine(dir, "src/a.ts", 10, "const line10 = feature(10);");
   sh(dir, "commit", "-qam", "feature");
   const review = await R.createReview({ repoPath: dir, base: "main" });
-  await R.addMarks(review, null, [{ path: "src/a.ts", side: "head", all: true, value: true }, { path: "src/a.ts", side: "base", all: true, value: true }], { ws: false });
+  await R.addMarks(
+    review,
+    null,
+    [
+      { path: "src/a.ts", side: "head", all: true, value: true },
+      { path: "src/a.ts", side: "base", all: true, value: true },
+    ],
+    { ws: false },
+  );
 
   // Upstream changes another part of a.ts and b.ts; then the feature branch is rebased.
   sh(dir, "checkout", "-q", "main");
@@ -153,7 +176,11 @@ test("rebase onto a moved base: upstream churn is not flagged and review state s
   const s = await R.snapshot(review, "rebase");
   assert.equal(s.created, true);
   const list = await R.fileList(review, null, { ws: false, compare: null });
-  assert.deepEqual(list.files.map((f) => f.path), ["src/a.ts"], "b.ts upstream change is not part of the change");
+  assert.deepEqual(
+    list.files.map((f) => f.path),
+    ["src/a.ts"],
+    "b.ts upstream change is not part of the change",
+  );
   const d = await details(review, "src/a.ts");
   assert.deepEqual(states(d.add), { 11: "r" }, "line shifted by the upstream header, still reviewed");
   assert.deepEqual(states(d.del), { 11: "r" });
