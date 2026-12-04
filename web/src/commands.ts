@@ -145,6 +145,18 @@ export const commands: Command[] = [
     when: inReview,
   },
   {
+    id: "search",
+    title: "Search the code…",
+    section: "Navigate",
+    keys: ["/"],
+    // starts with the text selected on the page, if any (one line)
+    run: () => {
+      const picked = window.getSelection()?.toString().trim() ?? "";
+      setState({ palette: { open: true, mode: "search", query: picked && !picked.includes("\n") && picked.length <= 100 ? picked : "" } });
+    },
+    when: inReview,
+  },
+  {
     id: "next-thread",
     title: "Next comment thread",
     section: "Navigate",

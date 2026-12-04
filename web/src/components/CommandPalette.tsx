@@ -1,15 +1,47 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { commands, formatKey } from "../commands";
+import { api } from "../api";
+import type { SearchResult } from "../../../server/search";
 import { explain, getState, gotoRevision, setCompare, setDefaultAgent, setState, useStore } from "../store";
 import { actionTarget, gotoFile } from "../nav";
 
 interface Item {
   id: string;
   title: string;
+  /** the title as shown, when it is more than text (a search hit with its match marked) */
+  titleNode?: ReactNode;
   subtitle?: string;
   section: string;
   keys?: string[];
+  /** shown, but not something to go to (a match in a file outside the change) */
+  muted?: boolean;
   run: () => void | Promise<unknown>;
+}
+
+/** A search query as typed: `/…/` is a regular expression; smart case (capitals make it case-sensitive). */
+function parseSearch(typed: string): { query: string; regex: boolean } {
+  const t = typed.trim();
+  const m = /^\/(.+)\/$/.exec(t);
+  return m ? { query: m[1], regex: true } : { query: t, regex: false };
+}
+
+/** The text with what the search matched marked. */
+function marked(text: string, query: string, regex: boolean): ReactNode {
+  let re: RegExp;
+  try {
+    re = new RegExp(regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), query === query.toLowerCase() ? "gi" : "g");
+  } catch {
+    return text;
+  }
+  const out: ReactNode[] = [];
+  let at = 0;
+  for (const m of text.matchAll(re)) {
+    if (!m[0]) break;
+    out.push(text.slice(at, m.index), <mark key={m.index}>{m[0]}</mark>);
+    at = m.index! + m[0].length;
+  }
+  out.push(text.slice(at));
+  return out;
 }
 
 /** Subsequence fuzzy match with bonuses for word starts and runs. Returns -1 when no match. */
@@ -43,6 +75,7 @@ export function CommandPalette() {
   const revisions = useStore((s) => s.revisions);
   const rev = useStore((s) => s.rev);
   const defaultAgent = useStore((s) => s.defaultAgent);
+  const reviewId = useStore((s) => s.reviewId);
   const [q, setQ] = useState(palette.query);
   const [sel, setSel] = useState(0);
   const input = useRef<HTMLInputElement>(null);
@@ -57,6 +90,26 @@ export function CommandPalette() {
     // the query is taken once, on opening: typing afterwards must not reset it
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [palette.open, palette.mode]);
+
+  // code search: the server's matches for what is typed (after a short pause)
+  const searching = palette.open && palette.mode === "search";
+  const [found, setFound] = useState<SearchResult | null>(null);
+  useEffect(() => {
+    if (!searching || !reviewId) return;
+    const { query, regex } = parseSearch(q);
+    if (query.length < 2) return setFound(null);
+    let live = true;
+    const t = window.setTimeout(() => {
+      api
+        .search(reviewId, rev, query, regex)
+        .then((r) => live && (setFound(r), setSel(0)))
+        .catch((e) => live && setFound({ hits: [], truncated: false, error: (e as Error).message }));
+    }, 150);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [searching, reviewId, rev, q]);
 
   const target = useMemo(() => (palette.open && palette.mode === "explain" ? actionTarget().comment : null), [palette.open, palette.mode]);
   const targetLabel = target?.path
@@ -76,6 +129,21 @@ export function CommandPalette() {
         run: () => (close(), gotoFile(f.path)),
       }));
     if (palette.mode === "files") return fileItems();
+    if (palette.mode === "search") {
+      const { query, regex } = parseSearch(q);
+      return (found?.hits ?? []).map((h) => ({
+        id: `hit:${h.path}:${h.line}`,
+        title: h.text.trim() || "(blank line)",
+        titleNode: marked(h.text.trim(), query, regex),
+        subtitle: `line ${h.line}`,
+        // grouped by file (the hits come file by file)
+        section: h.inChange ? h.path : `${h.path} · not in this change`,
+        muted: !h.inChange,
+        run: () => {
+          if (h.inChange) (close(), gotoFile(h.path, h.line));
+        },
+      }));
+    }
     if (palette.mode === "agent")
       return agents.map((a) => ({
         id: "agent:" + a.id,
@@ -141,9 +209,10 @@ export function CommandPalette() {
       }
     }
     return out;
-  }, [palette.open, palette.mode, files, threads, templates, agents, revisions, rev, defaultAgent, q, target]);
+  }, [palette.open, palette.mode, files, threads, templates, agents, revisions, rev, defaultAgent, q, target, found]);
 
   const ranked = useMemo(() => {
+    if (palette.mode === "search") return items; // already the matches, in file order
     if (!q) return items.slice(0, 400);
     const scored = items
       .map((it) => ({ it, s: Math.max(fuzzy(q, it.title), fuzzy(q, it.subtitle ?? "") - 4, fuzzy(q, it.section) - 6) }))
@@ -182,7 +251,20 @@ export function CommandPalette() {
           ? "Compare with revision…"
           : palette.mode === "agent"
             ? "Default agent…"
-            : "Type a command, file, or thread…";
+            : palette.mode === "search"
+              ? "Search the code… (capitals make it case-sensitive; /…/ for a regular expression)"
+              : "Type a command, file, or thread…";
+  const searchNote = !searching
+    ? null
+    : parseSearch(q).query.length < 2
+      ? "Type at least two characters"
+      : found?.error
+        ? found.error
+        : found && !found.hits.length
+          ? "No matches"
+          : found?.truncated
+            ? `The first ${found.hits.length} matches: narrow the search to see the rest`
+            : null;
 
   let lastSection = "";
   return (
@@ -215,14 +297,16 @@ export function CommandPalette() {
           }}
         />
         <div className="plist" ref={list}>
-          {ranked.length === 0 && <div className="pempty muted">No matches</div>}
+          {searching
+            ? searchNote && <div className={`pempty ${found?.error ? "err" : "muted"}`}>{searchNote}</div>
+            : ranked.length === 0 && <div className="pempty muted">No matches</div>}
           {ranked.map((it, i) => {
             const head = it.section !== lastSection ? ((lastSection = it.section), (<div className="psection">{it.section}</div>)) : null;
             return (
               <div key={it.id}>
                 {head}
-                <div className={`pitem ${i === sel ? "sel" : ""}`} onMouseMove={() => setSel(i)} onClick={() => void it.run()}>
-                  <span className="ptitle">{it.title}</span>
+                <div className={`pitem ${i === sel ? "sel" : ""} ${it.muted ? "muted" : ""}`} onMouseMove={() => setSel(i)} onClick={() => void it.run()}>
+                  <span className={`ptitle ${it.titleNode ? "code" : ""}`}>{it.titleNode ?? it.title}</span>
                   {it.subtitle && <span className="psub muted">{it.subtitle}</span>}
                   <span className="spacer" />
                   {it.keys?.slice(0, 2).map((k) => (
@@ -234,7 +318,8 @@ export function CommandPalette() {
           })}
         </div>
         <div className="pfoot muted small">
-          ↑↓ navigate · Enter run · Esc close · <kbd>{formatKey("Mod+k")}</kbd> commands · <kbd>T</kbd> files · <kbd>E</kbd> explain · <kbd>V</kbd> compare
+          ↑↓ navigate · Enter run · Esc close · <kbd>{formatKey("Mod+k")}</kbd> commands · <kbd>T</kbd> files · <kbd>/</kbd> search · <kbd>E</kbd> explain ·{" "}
+          <kbd>V</kbd> compare
         </div>
       </div>
     </div>
