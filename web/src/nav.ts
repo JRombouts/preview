@@ -1,7 +1,7 @@
 // Navigation model shared by the diff view and keyboard commands: the flattened rows, the cursor, and
 // selection-aware targets for marks, comments and explanations.
 
-import { ComposerTarget, MarkTarget, ensureDetails, getState, setState, toast } from "./store";
+import { ComposerTarget, MarkTarget, ensureDetails, getState, savePref, setState, toast } from "./store";
 import type { Row } from "./rows";
 import type { Thread } from "./types";
 
@@ -28,6 +28,41 @@ export function isLine(r: Row | undefined): r is Extract<Row, { t: "line" }> {
   return !!r && r.t === "line";
 }
 
+export function isMd(r: Row | undefined): r is Extract<Row, { t: "md" }> {
+  return !!r && r.t === "md";
+}
+
+/** The rendered Markdown block holding a line (new side, or the old side of a changed / removed block). */
+function mdRowAt(path: string, line: number, side: "head" | "base"): number | undefined {
+  for (let i = 0; i < nav.rows.length; i++) {
+    const r = nav.rows[i];
+    if (!isMd(r) || r.path !== path) continue;
+    const b = side === "base" ? (r.md.kind !== "ctx" ? r.md.old : null) : r.md.neu;
+    if (b && line >= b.from && line <= b.to) return i;
+  }
+  return undefined;
+}
+
+/** Show Markdown files rendered or as source, staying at the same place. */
+export function toggleMarkdown() {
+  const s = getState();
+  const i = s.cursor ? nav.index.get(s.cursor) : nav.visibleRange()[0];
+  const r = i !== undefined ? nav.rows[i] : undefined;
+  const place = !r
+    ? null
+    : r.t === "line"
+      ? { path: r.path, line: r.kind === "del" ? r.o : r.n, side: (r.kind === "del" ? "base" : "head") as "head" | "base" }
+      : r.t === "md"
+        ? { path: r.path, line: r.from, side: r.side }
+        : r.path
+          ? { path: r.path, line: undefined, side: "head" as const }
+          : null;
+  const v = !s.mdRendered;
+  savePref("mdRendered", v);
+  setState({ mdRendered: v, anchor: null });
+  if (place) setTimeout(() => gotoFile(place.path, place.line, place.side), 0);
+}
+
 function cursorIndex(): number {
   const c = getState().cursor;
   if (c) {
@@ -47,7 +82,7 @@ export function setCursor(i: number, opts: { extend?: boolean; scroll?: boolean;
 }
 
 function focusable(r: Row | undefined) {
-  return !!r && (r.t === "line" || r.t === "ghost" || r.t === "gap" || r.t === "note" || r.t === "reviewedBlock" || r.t === "file");
+  return !!r && (r.t === "line" || r.t === "md" || r.t === "ghost" || r.t === "gap" || r.t === "note" || r.t === "reviewedBlock" || r.t === "file");
 }
 
 export function moveCursor(delta: number, extend = false) {
@@ -56,7 +91,7 @@ export function moveCursor(delta: number, extend = false) {
   let steps = Math.abs(delta);
   while (steps > 0) {
     let j = i + dir;
-    while (j >= 0 && j < nav.rows.length && !(extend ? isLine(nav.rows[j]) : focusable(nav.rows[j]))) j += dir;
+    while (j >= 0 && j < nav.rows.length && !(extend ? isLine(nav.rows[j]) || isMd(nav.rows[j]) : focusable(nav.rows[j]))) j += dir;
     if (j < 0 || j >= nav.rows.length) break;
     i = j;
     steps--;
@@ -79,6 +114,7 @@ export function nextBlock(dir: 1 | -1) {
 
 function currentBlockStart(i: number): number | null {
   const r = nav.rows[i];
+  if (isMd(r)) return r.block >= 0 ? i : null;
   if (!isLine(r) || r.block < 0) return null;
   let j = i;
   while (j > 0 && isLine(nav.rows[j - 1]) && (nav.rows[j - 1] as Extract<Row, { t: "line" }>).block === r.block && nav.rows[j - 1].path === r.path) j--;
@@ -114,7 +150,7 @@ export function gotoFile(path: string, line?: number, side: "head" | "base" = "h
     let i = nav.index.get(`${path}|file`);
     if (line) {
       const k = side === "base" ? `${path}|d|${line}` : nav.index.has(`${path}|a|${line}`) ? `${path}|a|${line}` : `${path}|c|${line}`;
-      const li = nav.index.get(k);
+      const li = nav.index.get(k) ?? mdRowAt(path, line, side);
       if (li !== undefined) i = li;
       else if (attempt < 20) {
         // details may still be loading, or the line is hidden in a collapsed gap
@@ -175,6 +211,13 @@ export function nextUnreviewed(dir: 1 | -1 = 1): boolean {
   for (let step = 1; step <= n; step++) {
     const i = (start + dir * step + n) % n;
     const r = nav.rows[i];
+    if (isMd(r)) {
+      if (r.block >= 0 && blockNeedsReview(i)) {
+        setCursor(i, { align: "center" });
+        return true;
+      }
+      continue;
+    }
     if (!isLine(r) || r.kind === "ctx") continue;
     const prev = nav.rows[i - 1];
     const isStart = !(isLine(prev) && prev.path === r.path && prev.block === r.block);
@@ -199,6 +242,10 @@ export function nextUnreviewed(dir: 1 | -1 = 1): boolean {
 function blockNeedsReview(i: number): boolean {
   const s = getState();
   const r = nav.rows[i];
+  if (isMd(r)) {
+    const d = s.details.get(r.path);
+    return !!d && (r.md.add.some((n) => d.add[n] && d.add[n].s !== "r") || r.md.del.some((o) => d.del[o] && d.del[o].s !== "r"));
+  }
   if (!isLine(r)) return false;
   const d = s.details.get(r.path);
   if (!d) return false;
@@ -252,6 +299,19 @@ export function actionTarget(): { mark: MarkTarget | null; comment: ComposerTarg
   let lastBase = 0;
   for (let i = a; i <= b; i++) {
     const r = nav.rows[i];
+    if (isMd(r) && r.path === path) {
+      // a rendered block: its changed lines; comments anchor on its lines (a removed block's on the old side)
+      head.push(...r.md.add);
+      base.push(...r.md.del);
+      if (r.side === "head") {
+        if (!firstHead) firstHead = r.from;
+        lastHead = r.to;
+      } else {
+        if (!firstBase) firstBase = r.from;
+        lastBase = r.to;
+      }
+      continue;
+    }
     if (!isLine(r) || r.path !== path) continue;
     if (r.kind === "add") head.push(r.n);
     if (r.kind === "del") base.push(r.o);

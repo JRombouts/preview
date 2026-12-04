@@ -20,7 +20,7 @@ import {
 } from "./store";
 import { DEFAULT_WIDTHS } from "./components/Resizer";
 import { jumpToMine } from "./components/NextSteps";
-import { actionTarget, activateRow, currentFile, gotoFile, moveCursor, nav, nextBlock, nextFile, nextUnreviewed, setCursor } from "./nav";
+import { actionTarget, activateRow, currentFile, gotoFile, moveCursor, nav, nextBlock, nextFile, nextUnreviewed, setCursor, toggleMarkdown } from "./nav";
 
 export interface Command {
   id: string;
@@ -48,6 +48,8 @@ function whyHere() {
     return r && r.t === "line" && r.kind === "add" ? provAt(s.prov.get(r.path), r.n)?.[0] : undefined;
   };
   let key = lineAt(i);
+  // a rendered Markdown block: the turn that wrote its first new line
+  if (!key && r0?.t === "md") for (const n of r0.md.add) key = key ?? provAt(s.prov.get(r0.path), n)?.[0];
   if (!key && r0?.t === "line" && r0.block >= 0) {
     for (let d = 1; d < 400 && !key; d++) {
       for (const j of [i + d, i - d]) {
@@ -286,6 +288,14 @@ export const commands: Command[] = [
       const f = currentFile();
       if (f) toggleSet("fullContext", f);
     },
+    when: inReview,
+  },
+  {
+    id: "markdown",
+    title: "Markdown files: rendered (changes marked) / source",
+    section: "View",
+    keys: ["d"],
+    run: toggleMarkdown,
     when: inReview,
   },
   {

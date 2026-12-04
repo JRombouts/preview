@@ -23,6 +23,7 @@ import {
   getThread,
   listReviews,
   overallProgress,
+  revision,
   revisions,
   setThreadStatus,
   replyInThread,
@@ -41,9 +42,11 @@ import { discardGithubDraft, postGithubDraft, postGithubReply, proposeGithubRepl
 import { ackInbox, deliveredBy, inbox, markPatchesApplied, pendingPatches, reviewsFor } from "./inbox.ts";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { whoisLogin } from "./tailscale.ts";
+import { env } from "./env.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const DIST = path.join(ROOT, "dist");
+// PREVIEW_WEB_DIR: serve the UI from another build (e.g. testing a UI change while the live server keeps dist/)
+const DIST = env("WEB_DIR") ? path.resolve(env("WEB_DIR")!) : path.join(ROOT, "dist");
 
 const num = (v: string | undefined | null) => (v == null || v === "" ? null : Number(v));
 /** File extensions the diff previews as images (web/src/rows.ts IMAGE_EXT), and the type they are served as. */
@@ -188,6 +191,27 @@ export function createApp(opts: AppOptions = {}) {
   });
   // Image previews. Only image types are ever served from here, and the CSP sandbox keeps an SVG from a change
   // set (scripts, external loads) inert even when someone opens its URL directly as a page.
+  // an image a Markdown file in the change refers to (`![](diagram.png)`), from the revision's tree
+  app.get("/api/reviews/:id/doc-image", async (c) => {
+    const r = getReview(Number(c.req.param("id")));
+    const v = revision(r.id, num(c.req.query("rev")));
+    const p = path.posix.normalize(String(c.req.query("path") ?? "")).replace(/^\.\//, "");
+    if (!p || p === "." || p === ".." || p.startsWith("../") || p.startsWith("/")) throw new HttpError(400, "bad path");
+    const type = IMAGE_TYPES[(p.split(".").pop() ?? "").toLowerCase()];
+    if (!type) throw new HttpError(400, "not an image type");
+    const tree = c.req.query("side") === "base" ? v.base_tree : v.head_tree;
+    const git = gitFor(r.workdir);
+    const sha = (await git.tryRun(["rev-parse", "--verify", "-q", `${tree}:${p}`]))?.trim();
+    const buf = sha && /^[0-9a-f]{40,64}$/.test(sha) ? await git.blobRaw(sha) : null;
+    if (!buf) return c.text("missing", 404);
+    if (buf.length > 32 * 1024 * 1024) return c.text("too large to preview", 413);
+    return c.body(new Uint8Array(buf), 200, {
+      "content-type": type,
+      "cache-control": "private, max-age=3600",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; sandbox",
+    });
+  });
   app.get("/api/reviews/:id/image/:sha", async (c) => {
     const r = getReview(Number(c.req.param("id")));
     const sha = c.req.param("sha");

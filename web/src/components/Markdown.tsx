@@ -31,11 +31,19 @@ const REF = /^([\w@.\-/]+\.[\w]+|[\w@.\-]+\/[\w@.\-/]+):(\d+)(?:-(\d+))?$/;
 
 /** `breaks`: a newline is a line break, as in GitHub comments (not in Markdown files). */
 export function Markdown({ text, breaks = false }: { text: string; breaks?: boolean }) {
-  const ref = useRef<HTMLDivElement>(null);
   const html = useMemo(() => {
     const raw = marked.parse(text, { async: false, breaks }) as string;
     return DOMPurify.sanitize(raw, { ADD_ATTR: ["target"] });
   }, [text, breaks]);
+  return <MarkdownHtml html={html} />;
+}
+
+/**
+ * Sanitised HTML rendered from Markdown, with `path:line` references made links and Mermaid diagrams drawn.
+ * `onLink` handles links (default: open in a new tab).
+ */
+export function MarkdownHtml({ html, className = "md", onLink }: { html: string; className?: string; onLink?: (a: HTMLAnchorElement) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const el = ref.current;
@@ -55,7 +63,8 @@ export function Markdown({ text, breaks = false }: { text: string; breaks?: bool
       c.setAttribute("title", files.has(path) ? `Go to ${path}:${m[2]}` : `${path} is not part of this change`);
       c.addEventListener("click", () => gotoFile(path, Number(m[2])));
     });
-    el.querySelectorAll("a[href]").forEach((a) => {
+    el.querySelectorAll<HTMLAnchorElement>("a[href]").forEach((a) => {
+      if (onLink) return onLink(a);
       a.setAttribute("target", "_blank");
       a.setAttribute("rel", "noreferrer noopener");
     });
@@ -89,7 +98,7 @@ export function Markdown({ text, breaks = false }: { text: string; breaks?: bool
     return () => {
       cancelled = true;
     };
-  }, [html]);
+  }, [html, onLink]);
 
-  return <div ref={ref} className="md" dangerouslySetInnerHTML={{ __html: html }} />;
+  return <div ref={ref} className={className} dangerouslySetInnerHTML={{ __html: html }} />;
 }
