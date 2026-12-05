@@ -16,6 +16,7 @@ import type {
 import type { Plan as GithubReviewPlan, ReviewEvent, SeenItem, SubmitResult as GithubReviewResult } from "../../server/ghreview";
 import type { GhUserHit } from "../../server/ghusers";
 import type { SearchResult } from "../../server/search";
+import type { SymbolResult } from "../../server/symbols";
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
@@ -43,7 +44,8 @@ const qs = (o: Record<string, unknown>) =>
 
 export const api = {
   reviews: () => req<Review[]>("GET", "/api/reviews"),
-  createReview: (b: { repoPath?: string; base?: string; head?: string; pr?: string; title?: string }) => req<Review>("POST", "/api/reviews", b),
+  createReview: (b: { repoPath?: string; base?: string; head?: string; pr?: string; title?: string; explore?: string }) =>
+    req<Review>("POST", "/api/reviews", b),
   archiveReview: (id: number) => req("DELETE", `/api/reviews/${id}`),
   review: (id: number) => req<{ review: Review; revisions: Revision[] }>("GET", `/api/reviews/${id}`),
   refresh: (id: number, github = false) =>
@@ -59,6 +61,10 @@ export const api = {
       progress: { total: number; reviewed: number; fresh: number };
     }>("GET", `/api/reviews/${id}/files?${qs(o)}`),
   details: (id: number, o: { rev: number; ws: boolean; compare: number | null; paths: string[] }) => req<FileDetail[]>("POST", `/api/reviews/${id}/details`, o),
+  /** files of the revision outside the change set, to read */
+  open: (id: number, o: { rev: number; paths: string[] }) => req<FileDetail[]>("POST", `/api/reviews/${id}/open`, o),
+  /** every file of the revision (for the file finder) */
+  tree: (id: number, rev: number) => req<{ paths: string[]; truncated: boolean }>("GET", `/api/reviews/${id}/tree?rev=${rev}`),
   marks: (
     id: number,
     o: {
@@ -103,7 +109,7 @@ export const api = {
     },
   ) => req<{ thread: Thread; jobs: number[] }>("POST", `/api/reviews/${id}/explain`, b),
   agents: () => req<Agent[]>("GET", "/api/agents"),
-  templates: () => req<Template[]>("GET", "/api/templates"),
+  templates: (kind?: Review["kind"]) => req<Template[]>("GET", `/api/templates${kind === "explore" ? "?kind=explore" : ""}`),
   jobs: (id: number) => req<Job[]>("GET", `/api/reviews/${id}/jobs`),
   cancelJob: (jid: number) => req("POST", `/api/jobs/${jid}/cancel`),
   sessions: (id: number) => req<SessionsInfo>("GET", `/api/reviews/${id}/sessions`),
@@ -118,6 +124,8 @@ export const api = {
     },
   ) => req("POST", `/api/reviews/${id}/prefs`, prefs),
   githubReview: (id: number) => req<GithubReviewPlan>("GET", `/api/reviews/${id}/github-review`),
+  symbol: (id: number, rev: number, name: string, from?: string) =>
+    req<SymbolResult>("GET", `/api/reviews/${id}/symbol?rev=${rev}&name=${encodeURIComponent(name)}${from ? `&from=${encodeURIComponent(from)}` : ""}`),
   search: (id: number, rev: number, q: string, regex: boolean) =>
     req<SearchResult>("GET", `/api/reviews/${id}/search?rev=${rev}&q=${encodeURIComponent(q)}${regex ? "&re=1" : ""}`),
   githubUsers: (id: number, q: string) => req<{ users: GhUserHit[] }>("GET", `/api/reviews/${id}/github-users?q=${encodeURIComponent(q)}`),

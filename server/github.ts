@@ -68,6 +68,28 @@ export interface PrInfo {
   isDraft?: boolean;
 }
 
+export interface RepoInfo {
+  defaultBranch: string;
+  description: string;
+  url: string;
+}
+
+/** A repository on GitHub: its default branch and description (and whether you can see it at all). */
+export async function repoView(slug: string): Promise<RepoInfo> {
+  const j = JSON.parse(await gh(["repo", "view", slug, "--json", "defaultBranchRef,description,url"]));
+  return { defaultBranch: j.defaultBranchRef?.name || "main", description: j.description ?? "", url: j.url || `https://github.com/${slug}` };
+}
+
+/** owner/repo and an optional ref, from "owner/repo", "owner/repo@ref" or a GitHub URL (…/tree/<ref>). */
+export function parseRepoRef(input: string): { slug: string; ref: string | null } | null {
+  const s = input.trim();
+  let m = /github\.com[/:]([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:\/tree\/([^?#\s]+))?\/?(?:[?#].*)?$/.exec(s);
+  if (m) return { slug: `${m[1]}/${m[2]}`, ref: m[3] ? decodeURIComponent(m[3]) : null };
+  m = /^([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:@([^\s]+))?$/.exec(s);
+  if (m) return { slug: `${m[1]}/${m[2]}`, ref: m[3] ?? null };
+  return null;
+}
+
 export async function prView(ref: PrRef): Promise<PrInfo> {
   const out = await gh([
     "pr",
@@ -123,7 +145,7 @@ export async function ensureClone(slug: string, repoPath?: string | null): Promi
   const dir = path.join(dataDir(), "clones", slug);
   if (existsSync(path.join(dir, ".git")) || existsSync(path.join(dir, "HEAD"))) return dir;
   mkdirSync(path.dirname(dir), { recursive: true });
-  await run("gh", ["repo", "clone", slug, dir, "--", "--filter=blob:none", "--no-checkout"]);
+  await gh(["repo", "clone", slug, dir, "--", "--filter=blob:none", "--no-checkout"]);
   return dir;
 }
 

@@ -53,7 +53,12 @@ export interface ReviewRow {
   description_draft: string | null;
   /** who wrote the title as the PR's title (null: generated, or a review made before this was recorded) */
   title_by: string | null;
+  /** "review": a change (base → head); "explore": a whole codebase, read to understand it (see explore.ts) */
+  kind: "review" | "explore";
 }
+
+/** A codebase being explored, not a change being reviewed: no sessions, no pull request, read-only agents. */
+export const isExplore = (r: Pick<ReviewRow, "kind">) => r.kind === "explore";
 
 /** Where the pull request stands against the review's latest revision. */
 export interface PrStatus {
@@ -145,9 +150,17 @@ export interface CreateReviewInput {
   head?: string;
   pr?: string | number;
   title?: string;
+  /** a GitHub repository to explore: owner/repo, owner/repo@ref, or its URL */
+  explore?: string;
+  /** with explore: the branch, tag or commit (default: the repository's default branch) */
+  ref?: string;
 }
 
 export async function createReview(input: CreateReviewInput): Promise<ReviewRow> {
+  if (typeof input.explore === "string" && input.explore.trim()) {
+    const { createExplore } = await import("./explore.ts");
+    return createExplore({ explore: input.explore, ref: input.ref, repoPath: input.repoPath, title: input.title });
+  }
   if (input.pr !== undefined && input.pr !== "") {
     let repoPath = input.repoPath ? await toplevel(input.repoPath) : null;
     const fallbackSlug = repoPath ? await repoSlug(gitFor(repoPath)) : null;
@@ -452,6 +465,7 @@ export async function refreshFromGithub(review: ReviewRow) {
 }
 
 export async function syncGithub(review: ReviewRow, cause?: string) {
+  if (isExplore(review)) return (await import("./explore.ts")).syncExplore(review);
   if (review.source === "local") return syncLocalReview(review, cause);
   if (!hasPr(review)) throw new HttpError(400, "not a GitHub review");
   const local = await developerBranch(review);
@@ -584,7 +598,7 @@ async function branchReview(top: string, branch: string): Promise<ReviewRow | nu
   for (const r0 of listReviews()) {
     const r = getReview(r0.id);
     const state = prStatus(r)?.state;
-    if (state === "MERGED" || state === "CLOSED") continue;
+    if (state === "MERGED" || state === "CLOSED" || isExplore(r)) continue;
     if (r.source === "local" && r.head_ref === "WORKTREE") {
       if (real(r.workdir) !== top) continue;
       if ((r.head_branch ?? (await reviewBranch(r).catch(() => null))) === branch) return r;
@@ -689,6 +703,8 @@ export interface FileListEntry {
   status: string;
   similarity: number | null;
   binary: boolean;
+  /** a submodule: the commit of the other repository it points at */
+  submodule?: string;
   generated: boolean;
   large: boolean;
   added: number;
@@ -739,6 +755,7 @@ export async function fileList(review: ReviewRow, seq: number | null, opts: { ws
         status: f.status,
         similarity: f.similarity,
         binary: f.binary,
+        ...(f.submodule ? { submodule: f.newBlob ?? f.oldBlob ?? "" } : {}),
         generated: f.generated,
         large: f.large,
         added: addedLines(hunks).size,
@@ -830,6 +847,27 @@ export async function fileDetails(review: ReviewRow, seq: number | null, paths: 
   for (const p of paths) {
     const f = cs.byPath.get(p);
     if (!f) continue;
+    if (f.submodule) {
+      // a pointer to another repository's commit: nothing to read here (git has no blob for it)
+      out.push({
+        path: f.path,
+        oldPath: f.oldPath,
+        status: f.status,
+        oldBlob: null,
+        newBlob: null,
+        oldLabel: "",
+        newLabel: "",
+        hunks: [],
+        add: {},
+        del: {},
+        ghosts: [],
+        baseline: null,
+        checkpoint: null,
+        compare: opts.compare,
+        binary: true,
+      });
+      continue;
+    }
     const st = await fileReviewState(ctx, rev, f, { ws: opts.ws, ghosts: !opts.compare });
     let oldBlob = f.oldBlob;
     let hunks = displayHunks(f, opts.ws);
@@ -1020,8 +1058,12 @@ export async function createThread(
   if (input.path) {
     const cs = await changeSetFor(review, rev);
     const f = cs.byPath.get(input.path);
-    if (!f) throw new HttpError(400, `file ${input.path} is not part of r${rev.seq}`);
-    blob = (input.side === "base" ? f.oldBlob : f.newBlob) ?? null;
+    if (f) blob = (input.side === "base" ? f.oldBlob : f.newBlob) ?? null;
+    else {
+      // a file outside the change set, opened to read: its version at this revision
+      blob = input.side === "base" ? null : await blobAt(gitFor(review.workdir), rev.head_tree, input.path);
+      if (!blob) throw new HttpError(400, `file ${input.path} is not part of r${rev.seq}`);
+    }
     if (blob && input.lineStart) {
       const lines = splitLines(await gitFor(review.workdir).blobText(blob));
       excerpt = lines.slice(input.lineStart - 1, input.lineEnd ?? input.lineStart).join("\n");
@@ -1126,7 +1168,8 @@ export async function threadsFor(review: ReviewRow, seq: number | null): Promise
       const tRev = ctx.bySeq.get(t.rev_seq);
       const p = tRev ? await pathAt(ctx, tRev, rev, t.path) : t.path;
       const f = cs.byPath.get(p);
-      const curBlob = f ? (t.side === "base" ? f.oldBlob : f.newBlob) : null;
+      // (a thread on a file outside the change set: that file as it is in this revision)
+      const curBlob = f ? (t.side === "base" ? f.oldBlob : f.newBlob) : t.side === "base" ? null : await blobAt(ctx.git, rev.head_tree, p);
       if (curBlob) {
         const map = await mapNewToOld(ctx.git, t.blob, curBlob);
         let end = 0;

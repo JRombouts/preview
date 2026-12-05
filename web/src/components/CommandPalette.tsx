@@ -3,7 +3,9 @@ import { commands, formatKey } from "../commands";
 import { api } from "../api";
 import type { SearchResult } from "../../../server/search";
 import { explain, getState, gotoRevision, setCompare, setDefaultAgent, setState, useStore } from "../store";
-import { actionTarget, gotoFile } from "../nav";
+import { actionTarget, gotoFile, openFile } from "../nav";
+import { goToHit, isName, lookup } from "../symbols";
+import type { SymbolHit } from "../../../server/symbols";
 
 interface Item {
   id: string;
@@ -87,9 +89,10 @@ export function CommandPalette() {
       setSel(0);
       input.current?.focus();
     }
-    // the query is taken once, on opening: typing afterwards must not reset it
+    // the query is taken once, on opening (or when a looked-up name's results replace the choice of names): typing
+    // afterwards must not reset it
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [palette.open, palette.mode]);
+  }, [palette.open, palette.mode, palette.symbol?.name]);
 
   // code search: the server's matches for what is typed (after a short pause)
   const searching = palette.open && palette.mode === "search";
@@ -111,6 +114,22 @@ export function CommandPalette() {
     };
   }, [searching, reviewId, rev, q]);
 
+  // the file finder also offers the revision's other files (to read), once something is typed
+  const finding = palette.open && (palette.mode === "files" || palette.mode === "all") && !!q;
+  const [tree, setTree] = useState<{ key: string; paths: string[] } | null>(null);
+  const treeKey = `${reviewId}|${rev}`;
+  useEffect(() => {
+    if (!finding || !reviewId || tree?.key === treeKey) return;
+    let live = true;
+    api
+      .tree(reviewId, rev)
+      .then((r) => live && setTree({ key: treeKey, paths: r.paths }))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [finding, reviewId, rev, treeKey, tree?.key]);
+
   const target = useMemo(() => (palette.open && palette.mode === "explain" ? actionTarget().comment : null), [palette.open, palette.mode]);
   const targetLabel = target?.path
     ? `${target.path}${target.lineStart ? `:${target.lineStart}${target.lineEnd !== target.lineStart ? "-" + target.lineEnd : ""}` : ""}`
@@ -120,15 +139,57 @@ export function CommandPalette() {
     if (!palette.open) return [];
     const close = () => setState({ palette: { ...getState().palette, open: false } });
     const out: Item[] = [];
-    const fileItems = () =>
-      files.map((f) => ({
+    const fileItems = () => {
+      const out: Item[] = files.map((f) => ({
         id: "file:" + f.path,
         title: f.path,
         subtitle: `${f.status} +${f.added} −${f.deleted}${f.total ? ` · ${Math.round((100 * f.reviewed) / f.total)}% reviewed` : ""}${f.fresh ? ` · ${f.fresh} new` : ""}`,
         section: "Files",
         run: () => (close(), gotoFile(f.path)),
       }));
+      if (q && tree?.key === `${reviewId}|${rev}`) {
+        const inChange = new Set(files.map((f) => f.path));
+        for (const p of tree.paths)
+          if (!inChange.has(p))
+            out.push({ id: "other:" + p, title: p, subtitle: "opens to read", section: "Not in this change", run: () => (close(), openFile(p), gotoFile(p)) });
+      }
+      return out;
+    };
     if (palette.mode === "files") return fileItems();
+    if (palette.mode === "symbol") {
+      const sp = palette.symbol;
+      if (!sp) return [];
+      const verb = sp.want === "def" ? "Go to the definition of" : "Find the usages of";
+      if (!sp.name) {
+        // a choice of the names on the cursor line, or any name typed
+        // (any other name typed is offered after these: see `ranked`)
+        return (sp.names ?? []).map((n) => ({ id: "name:" + n, title: n, section: verb, run: () => void lookup(n, sp.want, true) }));
+      }
+      const r = sp.result;
+      if (!r) return [];
+      const outside = (h: SymbolHit) => (h.inChange ? "" : " · not in this change");
+      const hit = (h: SymbolHit, section: string, subtitle: string): Item => ({
+        id: `${h.kind}:${h.path}:${h.line}`,
+        title: h.text.trim() || "(blank line)",
+        titleNode: marked(h.text.trim(), r.name, false),
+        subtitle,
+        section,
+        muted: !h.inChange,
+        run: () => (close(), goToHit(h)),
+      });
+      const out = r.definitions.map((h) =>
+        hit(
+          h,
+          h.kind === "definition" ? `Definitions of ${r.name}` : `Declarations of ${r.name}`,
+          `${h.what ?? h.kind} · ${h.path}:${h.line}${outside(h)}${h.approx ? " · recognised by its pattern" : ""}`,
+        ),
+      );
+      // the usages for g r, and for g d when there is no definition to go to
+      if (sp.want === "uses" || !r.definitions.length)
+        for (const h of r.usages)
+          out.push(hit(h, `${h.path}${outside(h)}`, `line ${h.line} · ${h.kind === "call" ? "called" : h.kind === "import" ? "imported" : "used"}`));
+      return out;
+    }
     if (palette.mode === "search") {
       const { query, regex } = parseSearch(q);
       return (found?.hits ?? []).map((h) => ({
@@ -139,8 +200,11 @@ export function CommandPalette() {
         // grouped by file (the hits come file by file)
         section: h.inChange ? h.path : `${h.path} · not in this change`,
         muted: !h.inChange,
+        // (one outside the change set opens its file to read, after the change set)
         run: () => {
-          if (h.inChange) (close(), gotoFile(h.path, h.line));
+          close();
+          if (!h.inChange) openFile(h.path);
+          gotoFile(h.path, h.line);
         },
       }));
     }
@@ -209,17 +273,28 @@ export function CommandPalette() {
       }
     }
     return out;
-  }, [palette.open, palette.mode, files, threads, templates, agents, revisions, rev, defaultAgent, q, target, found]);
+  }, [palette.open, palette.mode, palette.symbol, files, threads, templates, agents, revisions, rev, defaultAgent, q, target, found, tree, reviewId]);
 
   const ranked = useMemo(() => {
     if (palette.mode === "search") return items; // already the matches, in file order
-    if (!q) return items.slice(0, 400);
+    if (!q) return palette.mode === "symbol" ? items : items.slice(0, 400);
     const scored = items
       .map((it) => ({ it, s: Math.max(fuzzy(q, it.title), fuzzy(q, it.subtitle ?? "") - 4, fuzzy(q, it.section) - 6) }))
       .filter((x) => x.s >= 0)
       .sort((a, b) => b.s - a.s)
       .slice(0, 200)
       .map((x) => x.it);
+    const sp = palette.mode === "symbol" ? palette.symbol : undefined;
+    const typed = q.trim();
+    if (sp && !sp.name && isName(typed) && !sp.names?.includes(typed))
+      // a name typed that isn't on the line: last, so Enter still takes the line's name it matches
+      scored.push({
+        id: "name:?",
+        title: typed,
+        subtitle: "look this name up",
+        section: sp.want === "def" ? "Go to the definition of" : "Find the usages of",
+        run: () => void lookup(typed, sp.want, true),
+      });
     if (palette.mode === "explain" || palette.mode === "all") {
       // Free-form question to the default agent.
       ranked_push(scored, {
@@ -235,7 +310,7 @@ export function CommandPalette() {
       });
     }
     return scored;
-  }, [items, q, defaultAgent, palette.mode, target, targetLabel]);
+  }, [items, q, defaultAgent, palette.mode, palette.symbol, target, targetLabel]);
 
   useEffect(() => {
     list.current?.querySelector(".pitem.sel")?.scrollIntoView({ block: "nearest" });
@@ -253,7 +328,11 @@ export function CommandPalette() {
             ? "Default agent…"
             : palette.mode === "search"
               ? "Search the code… (capitals make it case-sensitive; /…/ for a regular expression)"
-              : "Type a command, file, or thread…";
+              : palette.mode === "symbol"
+                ? palette.symbol?.name
+                  ? `Filter what was found for ${palette.symbol.name}…`
+                  : "Pick a name, or type one…"
+                : "Type a command, file, or thread…";
   const searchNote = !searching
     ? null
     : parseSearch(q).query.length < 2
@@ -265,6 +344,28 @@ export function CommandPalette() {
           : found?.truncated
             ? `The first ${found.hits.length} matches: narrow the search to see the rest`
             : null;
+
+  const sp = palette.mode === "symbol" ? palette.symbol : undefined;
+  const sr = sp?.result;
+  const symbolNote = !sp
+    ? null
+    : !sp.name
+      ? sp.names?.length || q
+        ? null
+        : "No names on this line: type one"
+      : !sr
+        ? `Looking up ${sp.name}…`
+        : [
+            sp.want === "def" && !sr.definitions.length
+              ? sr.usages.length
+                ? `No definition of ${sr.name} found here (it may come from a library): where it is used`
+                : `${sr.name} is not defined or used in this revision`
+              : `${sr.definitions.length} definition${sr.definitions.length === 1 ? "" : "s"}${sp.want === "uses" ? ` · ${sr.usages.length} use${sr.usages.length === 1 ? "" : "s"}` : ""}`,
+            sr.mentions ? `${sr.mentions} more in comments and strings` : "",
+            sr.truncated ? "only the first 3000 lines it is on were looked at" : "",
+          ]
+            .filter(Boolean)
+            .join(" · ");
 
   let lastSection = "";
   return (
@@ -299,7 +400,9 @@ export function CommandPalette() {
         <div className="plist" ref={list}>
           {searching
             ? searchNote && <div className={`pempty ${found?.error ? "err" : "muted"}`}>{searchNote}</div>
-            : ranked.length === 0 && <div className="pempty muted">No matches</div>}
+            : sp
+              ? symbolNote && <div className="pempty muted">{symbolNote}</div>
+              : ranked.length === 0 && <div className="pempty muted">No matches</div>}
           {ranked.map((it, i) => {
             const head = it.section !== lastSection ? ((lastSection = it.section), (<div className="psection">{it.section}</div>)) : null;
             return (

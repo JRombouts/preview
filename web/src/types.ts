@@ -30,6 +30,8 @@ export interface Review {
   description_draft?: string | null;
   /** who wrote the title as the pull request's title (null: the review's generated name) */
   title_by?: string | null;
+  /** "review" (a change) or "explore" (a whole codebase, read to understand it) */
+  kind?: "review" | "explore";
   revs?: number;
   last_added?: number;
   last_deleted?: number;
@@ -55,6 +57,8 @@ export interface FileEntry {
   status: string;
   similarity: number | null;
   binary: boolean;
+  /** a submodule: the commit of the other repository it points at */
+  submodule?: string;
   generated: boolean;
   large: boolean;
   added: number;
@@ -70,6 +74,8 @@ export interface FileEntry {
   openThreads: number;
   interAdded?: number;
   interDeleted?: number;
+  /** not in the change set: a file of the revision opened to read (a search match, a thread on it) */
+  opened?: boolean;
 }
 
 export interface LineMeta {
@@ -102,6 +108,8 @@ export interface FileDetail {
   checkpoint: number | null;
   compare: number | null;
   binary: boolean;
+  /** a file opened outside the change set; note: why it can't be shown (not in this revision, too big, binary) */
+  opened?: { note?: string };
 }
 
 export interface Comment {

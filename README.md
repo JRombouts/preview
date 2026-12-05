@@ -135,8 +135,9 @@ say which request produced each line.
 | `⇧R` | toggle the whole file reviewed |
 | `u` / `⇧U` | next / previous change that still needs review |
 | `h` | focus mode: hide everything you've already reviewed |
-| `n` / `p` | next / previous file · `t` or `⌘P` go to file · `z` center the cursor line |
+| `n` / `p` | next / previous file · `t` or `⌘P` go to file (any file of the revision) · `z` center the cursor line |
 | `/` | search the code (smart case; `/…/` for a regular expression) |
+| `g d` / `g r` | go to the definition / find the usages of a name (the selection, or one on the line; or Ctrl/⌘-click it) · `g b` back |
 | `m` / `⇧M` | next / previous thread that needs you: to decide, your session's answers to check, GitHub replies to post (`⇧N` / `⇧P`: every thread) |
 | `c` | comment · `a` ask the default agent · `e` explain / diagram / benchmark · `⇧E` explain the whole change |
 | `w` | hide whitespace-only changes · `x` collapse file · `⇧X` full file context · `Enter` expand gap |
@@ -215,8 +216,25 @@ on GitHub is marked, so it doesn't go out as a second reply.
 **Search.** `/` searches the code of the revision on screen (`git grep` on its tree, not whatever your checkout holds
 now). It finds fixed strings, case-insensitively unless you type a capital; wrap the query in slashes (`/^def \w+/`)
 for a regular expression. Matches are grouped by file, and Enter goes to the line, opening collapsed unchanged lines
-if it is in one. Matches in files outside the change set are listed last, for reference. Text selected on the page
-is the starting query.
+if it is in one. Matches in files outside the change set are listed last; Enter opens that file. Text selected on the
+page is the starting query.
+
+**Definitions and usages.** `g d` goes to where a name is defined, `g r` lists where it is used: the name selected on
+the page, or one of the names on the cursor line (pick it, or type another); Ctrl/⌘-click on a name goes to its
+definition too, and `g b` (or Ctrl+O) goes back. Names are looked up in the revision on screen: `git grep` finds where
+the name occurs, and [tree-sitter](https://tree-sitter.github.io/) tells definitions, declarations, calls, imports and
+other uses apart, and skips mentions in comments and strings (Python, C and C++, JavaScript and TypeScript, Go, Rust,
+Java and Haskell; Lean 4 and other languages by patterns for definition lines: `def`, `theorem`, `structure`, …). It
+goes by name, not by type: a call to `item.price()` can't say which of the classes defining `price` it means, so it
+lists them, the file you are in first, then the change set. A Haskell function is listed once, at its first equation,
+with its type signature as a declaration.
+
+**Files outside the change.** A definition, a search match, a thread or a file from the file finder (`t`: once you
+type, it also lists the revision's other files) can be in a file the change doesn't touch. That file opens after the
+change set, read-only and at the revision on screen: all of it, as plain context, read in its definitions like an
+explored codebase (`j` / `k`), with `c` and `E` working as anywhere. Nothing in it counts toward your progress or can
+be marked reviewed. **Close** in its header puts it away. A comment on it in a GitHub review goes on the conversation,
+naming the file and quoting the lines, since GitHub only takes line comments on the pull request's own files.
 
 **Markdown, rendered.** Press `d` (or **Rendered** in a Markdown file's header) to read `.md` files as formatted
 documents instead of source; the choice is remembered. Each paragraph, heading, list, table or code block is one
@@ -234,6 +252,23 @@ reviewed blocks, so the document stays readable.
 other binary assets count little). The changed files are coloured by lines changed, or by lines you still have to
 review ("To review"). Hover for details, click a file to open it, click a directory to zoom in. The current file is
 outlined. Sizes come from the local git objects; nothing is fetched.
+
+## Exploring a codebase
+
+preview also helps you understand a codebase you don't know yet. Under **Explore a codebase** on the start page,
+enter a GitHub repository (`owner/repo`, `owner/repo@branch` or its URL). It is cloned once into preview's data
+folder and shown as plain code, with every file there to read rather than as a diff.
+
+* **Ask** in the Overview: **Architecture overview** (what it is, its parts, how they fit, where to start) and
+  **Key concepts** (the core abstractions and how they relate). On a file or lines: **Explain**, **How it's used** (callers and data flow) and **Diagram**. Or ask anything
+  with `@claude` in a comment. The agents read the code; they never change it or run it.
+* **Read** in units of top-level definitions (a function or class with the comment above it; a long class at its
+  members): `j` / `k` move between them, `r` marks one read, and the progress shows how much you have read.
+* **Search** with `/`, and comment anywhere: comments without an `@agent` are your notes.
+* **Keep up**: `g p` fetches the branch again. New commits become a new revision, so you see what changed since you
+  read it.
+
+Exploring is separate from your work: your sessions never see these threads or get these comments.
 
 ## Agents
 

@@ -13,6 +13,12 @@ interface NavModel {
   fileStarts: number[];
   scrollToIndex: (i: number, align?: "auto" | "center" | "start") => void;
   visibleRange: () => [number, number];
+  /**
+   * The row just jumped to, kept in view: files loading around it change heights, which would carry it off screen
+   * (the diff view scrolls to it again as they do, until you scroll or click yourself, or for 8 s). Set by every
+   * scroll to a row; anything that scrolls the diff another way clears it first.
+   */
+  pin: { key: string; align: "auto" | "center" | "start"; until: number } | null;
 }
 
 export const nav: NavModel = {
@@ -22,6 +28,7 @@ export const nav: NavModel = {
   fileStarts: [],
   scrollToIndex: () => {},
   visibleRange: () => [0, 0],
+  pin: null,
 };
 
 export function isLine(r: Row | undefined): r is Extract<Row, { t: "line" }> {
@@ -130,8 +137,20 @@ export function nextFile(dir: 1 | -1) {
 
 /** Whether a file is part of the diff on screen (while the file list is still loading, assume it is). */
 function inDiff(path: string): boolean {
-  const { files } = getState();
-  return !files.length || files.some((f) => f.path === path);
+  const { files, opened } = getState();
+  return !files.length || files.some((f) => f.path === path) || opened.includes(path);
+}
+
+/** Show a file of the revision that is not in the change set (read-only, after it), so it can be gone to. */
+export function openFile(path: string) {
+  const { files, opened } = getState();
+  if (!files.some((f) => f.path === path) && !opened.includes(path)) setState({ opened: [...opened, path] });
+}
+
+export function closeFile(path: string) {
+  const s = getState();
+  const onIt = s.cursor?.startsWith(path + "|");
+  setState({ opened: s.opened.filter((p) => p !== path), ...(onIt ? { cursor: null, anchor: null } : {}) });
 }
 
 export function gotoFile(path: string, line?: number, side: "head" | "base" = "head") {
@@ -177,6 +196,8 @@ export function gotoFile(path: string, line?: number, side: "head" | "base" = "h
  */
 export function gotoThread(t: Pick<Thread, "id" | "path" | "anchor">) {
   const path = t.anchor?.path ?? t.path;
+  // on a file outside the change set that is still there: open it
+  if (t.anchor) openFile(t.anchor.path);
   const shown = !!path && inDiff(path);
   const focus = () => setState({ focusThread: { id: t.id, nonce: Date.now(), where: shown ? "diff" : "threads" } });
   if (!shown) {

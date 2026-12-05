@@ -29,6 +29,7 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",
+    "@vscode/tree-sitter-wasm": "0.3.1",
     "diff": "^9.0.0",
     "hono": "^4.13.23",
     "tsx": "^4.23.15"

@@ -14,6 +14,7 @@ export function ReviewScreen({ id }: { id: number }) {
     void openReview(id);
   }, [id]);
   const review = useStore((s) => s.review);
+  const compare = useStore((s) => s.compare);
   const error = useStore((s) => s.error);
   const sidebar = useStore((s) => s.sidebar);
   const panel = useStore((s) => s.panel);
@@ -44,7 +45,8 @@ export function ReviewScreen({ id }: { id: number }) {
       </div>
     );
   return (
-    <div className="screen">
+    // plain code on the whole codebase; "Δ since rN" (after a sync) is a diff and looks like one
+    <div className={`screen ${review.kind === "explore" && compare === null ? "explore" : ""}`}>
       <TopBar />
       <NewRevisionBanner />
       <HighlightBanner />
@@ -98,7 +100,7 @@ function TopBar() {
         onChange={(e) => void setCompare(e.target.value === "" ? null : Number(e.target.value))}
         title="Compare against (V)"
       >
-        <option value="">vs base (full change)</option>
+        <option value="">{review.kind === "explore" ? "the whole codebase" : "vs base (full change)"}</option>
         {revisions
           .filter((r) => r.seq < rev)
           .reverse()
@@ -124,7 +126,7 @@ function TopBar() {
         </button>
       )}
       <span className="spacer" />
-      {next.label && (
+      {next.label && review.kind !== "explore" && (
         <button
           className={`mini next-btn ${next.step === "wait" ? "" : "primary"}`}
           onClick={openNextSteps}
@@ -140,7 +142,12 @@ function TopBar() {
         </button>
       )}
       {compare === null && (
-        <span className="topprog" title={`${progress.reviewed}/${progress.total} changed lines reviewed`}>
+        <span
+          className="topprog"
+          title={
+            review.kind === "explore" ? `${progress.reviewed}/${progress.total} lines read` : `${progress.reviewed}/${progress.total} changed lines reviewed`
+          }
+        >
           <span className="bar">
             <span className="fill" style={{ width: `${pct}%` }} />
           </span>

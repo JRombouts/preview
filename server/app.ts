@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { gitFor } from "./git.ts";
 import { agentInfos, getAgent } from "./agents.ts";
 import { publish, subscribe } from "./events.ts";
-import { TEMPLATES, cancelJob, dispatchMentions, enqueue, listJobs, templateById } from "./jobs.ts";
+import { cancelJob, dispatchMentions, enqueue, listJobs, templateById, templatesFor } from "./jobs.ts";
 import {
   HttpError,
   addComment,
@@ -40,6 +40,8 @@ import { checkReply } from "./ghcomments.ts";
 import { REVIEW_EVENTS, editPending, githubReviewPlan, setPending, submitGithubReview, type ReviewEvent } from "./ghreview.ts";
 import { githubUsers } from "./ghusers.ts";
 import { searchCode } from "./search.ts";
+import { findSymbol } from "./symbols.ts";
+import { openFiles, revisionFiles } from "./tree.ts";
 import { provenanceFor, reviewPrefs, sessionsDTO, setReviewPrefs, setSessionState, turnDetail } from "./authoring.ts";
 import { invalidateReviewSessions } from "./provenance.ts";
 import { repoMap } from "./repomap.ts";
@@ -209,6 +211,18 @@ export function createApp(opts: AppOptions = {}) {
   app.get("/api/reviews/:id/search", async (c) => {
     const r = getReview(Number(c.req.param("id")));
     return c.json(await searchCode(r, num(c.req.query("rev")), c.req.query("q") ?? "", { regex: bool(c.req.query("re")) }));
+  });
+  // go to definition / find usages: where a name is defined and used in the revision (?name=…&rev=…&from=<path>)
+  app.get("/api/reviews/:id/symbol", async (c) => {
+    const r = getReview(Number(c.req.param("id")));
+    return c.json(await findSymbol(r, num(c.req.query("rev")), c.req.query("name") ?? "", { from: c.req.query("from") || undefined }));
+  });
+  // the rest of the revision's code: every file in it (for the file finder), and any of them to read
+  app.get("/api/reviews/:id/tree", async (c) => c.json(await revisionFiles(getReview(Number(c.req.param("id"))), num(c.req.query("rev")))));
+  app.post("/api/reviews/:id/open", async (c) => {
+    const r = getReview(Number(c.req.param("id")));
+    const b = await c.req.json();
+    return c.json(await openFiles(r, b.rev ?? null, Array.isArray(b.paths) ? b.paths : []));
   });
   app.get("/api/reviews/:id/files", async (c) => {
     const r = getReview(Number(c.req.param("id")));
@@ -492,11 +506,11 @@ export function createApp(opts: AppOptions = {}) {
   });
 
   // ---- explain ---------------------------------------------------------------------------------------
-  app.get("/api/templates", (c) => c.json(TEMPLATES.map(({ ask: _ask, ...t }) => t)));
+  app.get("/api/templates", (c) => c.json(templatesFor(c.req.query("kind") === "explore" ? "explore" : "review").map(({ ask: _ask, ...t }) => t)));
   app.post("/api/reviews/:id/explain", async (c) => {
     const r = getReview(Number(c.req.param("id")));
     const b = await c.req.json();
-    const tpl = templateById(b.template ?? "explain");
+    const tpl = templateById(b.template ?? "explain", r.kind);
     if (!tpl) throw new HttpError(400, "unknown template");
     const agent = getAgent(b.agent ?? "claude");
     if (!agent) throw new HttpError(400, "unknown agent");

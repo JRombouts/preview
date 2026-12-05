@@ -396,6 +396,51 @@ test("the GitHub review: comments wait as pending (not for the session, not for 
   delete process.env.PREVIEW_GH;
 });
 
+test("the GitHub review: a comment on a file outside the pull request (opened to read) goes on the conversation, naming the file and quoting the code", async () => {
+  const dir = path.join(tmp, "outside");
+  mkdirSync(path.join(dir, "src"), { recursive: true });
+  sh(dir, "init", "-q", "-b", "main");
+  writeFileSync(path.join(dir, "src/a.ts"), lines(6));
+  writeFileSync(path.join(dir, "src/c.ts"), lines(4));
+  sh(dir, "add", "-A");
+  sh(dir, "commit", "-q", "-m", "init outside");
+  sh(dir, "checkout", "-q", "-b", "feature");
+  writeFileSync(path.join(dir, "src/a.ts"), lines(6).replace("const v2 = 2;", "const v2 = 20;"));
+  sh(dir, "commit", "-qam", "change");
+  const head = sh(dir, "rev-parse", "HEAD").trim();
+  let review = await R.createReview({ repoPath: dir, base: "main" });
+  DB.exec(
+    "update reviews set gh_slug = 'o/r', pr_number = 10, prefs = ?, pr_status = ? where id = ?",
+    JSON.stringify({ ghLogin: "me-login" }),
+    JSON.stringify({ state: "OPEN", prHead: head, author: "teammate" }),
+    review.id,
+  );
+  review = R.getReview(review.id);
+  process.env.PREVIEW_GH = fakeGithub("outside", head).fake;
+  const app = (await import("../server/app.ts")).createApp();
+  const call = (method: string, url: string, b?: object) =>
+    app.request(url, {
+      method,
+      headers: { host: "localhost:4317", "content-type": "application/json", "x-review": "1" },
+      body: b ? JSON.stringify(b) : undefined,
+    });
+  const made = await call("POST", `/api/reviews/${review.id}/threads`, {
+    path: "src/c.ts",
+    side: "head",
+    lineStart: 2,
+    lineEnd: 3,
+    body: "Same here?",
+    github_review: true,
+  });
+  assert.equal(made.status, 200, await made.clone().text());
+  const plan = (await (await call("GET", `/api/reviews/${review.id}/github-review`)).json()) as import("../server/ghreview.ts").Plan;
+  assert.equal(plan.items.length, 1);
+  const [item] = plan.items;
+  assert.equal(item.kind, "conversation");
+  assert.match(item.text, /^`src\/c\.ts:2-3`\n[\s\S]*const v2 = 2;\nconst v3 = 3;[\s\S]*\n\nSame here\?$/);
+  assert.match(item.note ?? "", /src\/c\.ts is not part of the pull request on GitHub/);
+});
+
 test("review mode: on for a colleague's open PR, off for your own (or not known yet); the reviewer's choice wins", () => {
   const m = (o: Partial<Parameters<typeof H.githubReviewMode>[0]>) => H.githubReviewMode({ hasPr: true, ...o });
   assert.equal(m({ prAuthor: "teammate", ghLogin: "Me" }), true);

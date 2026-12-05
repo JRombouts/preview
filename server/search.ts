@@ -49,8 +49,8 @@ export async function searchCode(review: ReviewRow, seq: number | null, query: s
   return { hits, truncated };
 }
 
-/** Run git grep, keeping at most MAX_HITS lines; stops it early once there are enough, or when it takes too long. */
-function grep(cwd: string, args: string[]): Promise<{ lines: string[]; truncated: boolean; error?: string }> {
+/** Run git grep, keeping at most `max` lines; stops it early once there are enough, or when it takes too long. */
+export function grep(cwd: string, args: string[], max = MAX_HITS): Promise<{ lines: string[]; truncated: boolean; error?: string }> {
   return new Promise((resolve) => {
     const p = spawn("git", args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
     const lines: string[] = [];
@@ -67,7 +67,7 @@ function grep(cwd: string, args: string[]): Promise<{ lines: string[]; truncated
       buf += d;
       let i: number;
       while ((i = buf.indexOf("\n")) >= 0) {
-        if (lines.length >= MAX_HITS) return stop();
+        if (lines.length >= max) return stop();
         lines.push(buf.slice(0, i));
         buf = buf.slice(i + 1);
       }

@@ -21,6 +21,8 @@ export interface FileChange {
   oldMode: string;
   newMode: string;
   binary: boolean;
+  /** a submodule: a pointer to a commit of another repository (oldBlob/newBlob are those commits), no lines */
+  submodule: boolean;
   hunks: Hunk[];
   wsHunks: Hunk[];
   added: number;
@@ -120,8 +122,9 @@ async function build(git: Git, baseTree: string, headTree: string, attrSource?: 
     const pf = patches.get(pkey) ?? findLoose(patches, oldBlob, newBlob);
     const wf = wsPatches.get(pkey) ?? findLoose(wsPatches, oldBlob, newBlob);
     const isSubmodule = oldMode === "160000" || newMode === "160000";
-    const hunks = pf?.hunks ?? [];
-    const wsHunks = wf?.hunks ?? (pf ? [] : hunks);
+    // a submodule's "Subproject commit <id>" line is not code to review or read
+    const hunks = isSubmodule ? [] : (pf?.hunks ?? []);
+    const wsHunks = isSubmodule ? [] : (wf?.hunks ?? (pf ? [] : hunks));
     const add = addedLines(hunks);
     const del = deletedLines(hunks);
     const wsAdd = addedLines(wsHunks);
@@ -140,6 +143,7 @@ async function build(git: Git, baseTree: string, headTree: string, attrSource?: 
       oldMode,
       newMode,
       binary: !!pf?.binary || isSubmodule,
+      submodule: isSubmodule,
       hunks,
       wsHunks,
       added: add.size,
@@ -362,6 +366,10 @@ export function renamesBetween(git: Git, oldTree: string, newTree: string): Prom
 const lsCache = new LRU<string, Promise<Map<string, string>>>(128);
 export async function blobAt(git: Git, tree: string, path: string): Promise<string | null> {
   return (await treeIndex(git, tree)).get(path) ?? null;
+}
+/** Every file (blob) path of a tree, in git's order. */
+export async function treeFiles(git: Git, tree: string): Promise<string[]> {
+  return [...(await treeIndex(git, tree)).keys()];
 }
 function treeIndex(git: Git, tree: string): Promise<Map<string, string>> {
   const key = `${git.dir}|${tree}`;

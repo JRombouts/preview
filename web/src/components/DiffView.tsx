@@ -1,14 +1,15 @@
 // The virtualised change-set view. Only rows near the viewport exist in the DOM, file details are fetched
 // as they approach the viewport, and syntax highlighting arrives asynchronously from a worker.
 
-import { Fragment, memo, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Row, estimateRow, fileRows } from "../rows";
 import { ensureDetails, getState, markFile, markSeen, setCompare, setState, useStore, explain, MarkTarget, provAt, openAttr, noteVisibleFiles } from "../store";
 import { attrColor, attrShort, viaText } from "./Session";
 import { getTokens, onHighlight, requestHighlight } from "../highlight";
-import { nav, isLine, isMd, setCursor, gotoFile, toggleMarkdown } from "../nav";
+import { nav, isLine, isMd, setCursor, gotoFile, toggleMarkdown, closeFile } from "../nav";
 import { MdRowView } from "./MdView";
+import { lookup, nameAt } from "../symbols";
 import { isMarkdown } from "../mdblocks";
 import { Composer, ThreadView } from "./Thread";
 import { imageUrl } from "../api";
@@ -169,7 +170,7 @@ const LineRow = memo(function LineRow({ row, d, text, toks, cursor, selected }: 
   return (
     <div className={cls}>
       <StateBar m={m} kind={row.kind} />
-      <span className="ln">{row.kind !== "add" ? row.o : ""}</span>
+      <span className="ln lo">{row.kind !== "add" ? row.o : ""}</span>
       <span className="ln">{row.kind !== "del" ? row.n : ""}</span>
       <span className={`pv ${pv ? "on v-" + pv[1] : ""}`} style={pv ? ({ "--pc": attrColor(pv[0]) } as React.CSSProperties) : undefined} />
       <button
@@ -257,6 +258,8 @@ const FileHeader = memo(function FileHeader({
   const compare = useStore((s) => s.compare);
   const agent = useStore((s) => s.defaultAgent);
   const rev = useStore((s) => s.rev);
+  const explore = useStore((s) => s.review?.kind === "explore");
+  const lines = useStore((s) => (f.opened && d?.newBlob ? s.blobs.get(d.newBlob)?.length : undefined));
   const done = f.total > 0 && f.reviewed === f.total;
   const toggleCollapse = () => {
     const s = getState();
@@ -268,7 +271,13 @@ const FileHeader = memo(function FileHeader({
   return (
     <div className={`file-head ${cursor ? "cursor" : ""} ${done ? "done" : ""} ${sticky ? "sticky" : ""}`} onClick={toggleCollapse}>
       <span className="chev">{collapsed ? "▸" : "▾"}</span>
-      <span className={`status s-${f.status}`}>{f.status}</span>
+      {f.opened ? (
+        <span className="tag" title="Not part of the change set: opened to read">
+          not in this change
+        </span>
+      ) : (
+        <span className={`status s-${f.status}`}>{f.status}</span>
+      )}
       <span className="fpath" title={f.path}>
         {f.status === "R" && f.oldPath !== f.path ? (
           <>
@@ -279,10 +288,16 @@ const FileHeader = memo(function FileHeader({
           f.path
         )}
       </span>
-      <span className="counts">
-        <span className="plus">+{compare !== null ? (f.interAdded ?? 0) : f.added}</span>{" "}
-        <span className="minus">−{compare !== null ? (f.interDeleted ?? 0) : f.deleted}</span>
-      </span>
+      {f.opened ? (
+        <span className="counts muted">{lines !== undefined ? `${lines} lines` : ""}</span>
+      ) : explore && compare === null ? (
+        <span className="counts muted">{f.submodule ? "submodule" : f.binary ? "" : `${f.added} lines`}</span>
+      ) : (
+        <span className="counts">
+          <span className="plus">+{compare !== null ? (f.interAdded ?? 0) : f.added}</span>{" "}
+          <span className="minus">−{compare !== null ? (f.interDeleted ?? 0) : f.deleted}</span>
+        </span>
+      )}
       {f.generated && <span className="tag">generated</span>}
       {f.wsOnly > 0 && (
         <span className="tag" title="lines that only changed whitespace">
@@ -311,7 +326,7 @@ const FileHeader = memo(function FileHeader({
       {isMarkdown(f.path) && !f.binary && <MdToggle />}
       <button
         className="mini"
-        title="Ask the default agent to explain this file's changes (e)"
+        title={explore ? "Ask the default agent to explain this file (e)" : "Ask the default agent to explain this file's changes (e)"}
         onClick={(e) => {
           e.stopPropagation();
           void explain("explain", agent, { path: f.path, side: null, lineStart: null, lineEnd: null });
@@ -319,17 +334,29 @@ const FileHeader = memo(function FileHeader({
       >
         Explain
       </button>
-      {compare === null && <Progress f={f} />}
-      {compare === null && (
+      {compare === null && !f.opened && <Progress f={f} />}
+      {f.opened && (
+        <button
+          className="mini"
+          title="Close this file (it is not part of the change set)"
+          onClick={(e) => {
+            e.stopPropagation();
+            closeFile(f.path);
+          }}
+        >
+          Close
+        </button>
+      )}
+      {compare === null && !f.opened && (
         <button
           className={`mini check ${done ? "on" : ""}`}
-          title="Mark whole file reviewed (Shift+R)"
+          title={explore ? "Mark the whole file read (Shift+R)" : "Mark whole file reviewed (Shift+R)"}
           onClick={(e) => {
             e.stopPropagation();
             void markFile(f.path);
           }}
         >
-          {done ? "✓ Reviewed" : "Mark reviewed"}
+          {done ? (explore ? "✓ Read" : "✓ Reviewed") : explore ? "Mark read" : "Mark reviewed"}
         </button>
       )}
     </div>
@@ -351,8 +378,47 @@ function MdToggle() {
   );
 }
 
+/** A file opened outside the change set, as an entry of the list (one object per path, so its rows stay cached). */
+const openedEntries = new Map<string, FileEntry>();
+function openedEntry(path: string): FileEntry {
+  let f = openedEntries.get(path);
+  if (!f)
+    openedEntries.set(
+      path,
+      (f = {
+        path,
+        oldPath: path,
+        status: "",
+        similarity: null,
+        binary: false,
+        generated: false,
+        large: false,
+        added: 0,
+        deleted: 0,
+        wsOnly: 0,
+        moved: 0,
+        total: 0,
+        reviewed: 0,
+        fresh: 0,
+        seen: 0,
+        baseline: null,
+        threads: 0,
+        openThreads: 0,
+        opened: true,
+      }),
+    );
+  return f;
+}
+
 export function DiffView() {
-  const files = useStore((s) => s.files);
+  const changed = useStore((s) => s.files);
+  const opened = useStore((s) => s.opened);
+  // the change set, then the files opened to read (unless a later revision brought one into the change set)
+  const files = useMemo(() => {
+    if (!opened.length) return changed;
+    const inChange = new Set(changed.map((f) => f.path));
+    return [...changed, ...opened.filter((p) => !inChange.has(p)).map(openedEntry)];
+  }, [changed, opened]);
   const details = useStore((s) => s.details);
   const blobs = useStore((s) => s.blobs);
   const threads = useStore((s) => s.threads);
@@ -368,6 +434,7 @@ export function DiffView() {
   const compare = useStore((s) => s.compare);
   const filesLoading = useStore((s) => s.filesLoading);
   const mdRendered = useStore((s) => s.mdRendered);
+  const explore = useStore((s) => s.review?.kind === "explore");
   const [hv, bump] = useReducer((x: number) => x + 1, 0);
   useEffect(() => onHighlight(bump), []);
 
@@ -387,6 +454,7 @@ export function DiffView() {
         threads,
         composer,
         md: mdRendered,
+        explore,
       });
       fileStarts.push(rows.length);
       for (const b of fr.blocks) blockStarts.push(rows.length + b);
@@ -396,7 +464,7 @@ export function DiffView() {
     const index = new Map<string, number>();
     rows.forEach((r, i) => index.set(r.key, i));
     return { rows, blockStarts, fileStarts, index };
-  }, [files, details, blobs, threads, composer, collapsed, fullContext, expandedGaps, expandedForced, hideReviewed, mdRendered]);
+  }, [files, details, blobs, threads, composer, collapsed, fullContext, expandedGaps, expandedForced, hideReviewed, mdRendered, explore]);
 
   const fileByPath = useMemo(() => new Map(files.map((f) => [f.path, f])), [files]);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -412,7 +480,31 @@ export function DiffView() {
   nav.index = flat.index;
   nav.blockStarts = flat.blockStarts;
   nav.fileStarts = flat.fileStarts;
-  nav.scrollToIndex = (i, align = "auto") => virt.scrollToIndex(i, { align: align === "auto" ? "auto" : align });
+  nav.scrollToIndex = (i, align = "auto") => {
+    const key = flat.rows[i]?.key;
+    nav.pin = key ? { key, align, until: Date.now() + 8000 } : null;
+    virt.scrollToIndex(i, { align: align === "auto" ? "auto" : align });
+  };
+  // after a jump, keep the row in view while the rows around it load and change height
+  const total = virt.getTotalSize();
+  useLayoutEffect(() => {
+    const pin = nav.pin;
+    if (!pin) return;
+    if (Date.now() > pin.until) return void (nav.pin = null);
+    const i = flat.index.get(pin.key);
+    if (i !== undefined) virt.scrollToIndex(i, { align: pin.align });
+  }, [flat, total, virt]);
+  useEffect(() => {
+    // The reader scrolls, clicks or presses a key: the jump is over (a key that jumps again pins its own target
+    // after this). On the document, in the capture phase: when this runs, the diff itself may not be there yet (it
+    // shows an empty state while the files load), and listeners on it would then never be attached.
+    const mine = () => (nav.pin = null);
+    const events = ["wheel", "touchstart", "mousedown", "keydown"] as const;
+    for (const t of events) document.addEventListener(t, mine, { passive: true, capture: true });
+    return () => {
+      for (const t of events) document.removeEventListener(t, mine, { capture: true });
+    };
+  }, []);
   const items = virt.getVirtualItems();
   nav.visibleRange = () => {
     const el = scrollRef.current;
@@ -490,7 +582,7 @@ export function DiffView() {
   useEffect(() => {
     if (!scrollTo) return;
     const i = flat.index.get(scrollTo.key);
-    if (i !== undefined) virt.scrollToIndex(i, { align: scrollTo.align ?? "center" });
+    if (i !== undefined) nav.scrollToIndex(i, scrollTo.align ?? "center");
     // once per request: rows changing afterwards must not scroll again
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scrollTo]);
@@ -524,6 +616,14 @@ export function DiffView() {
     }
     if (r.t === "reviewedBlock") {
       setState({ hideReviewed: false });
+      return;
+    }
+    // Ctrl/⌘-click on a name: its definition
+    const name = r.t === "line" && (e.metaKey || e.ctrlKey) ? nameAt(e.clientX, e.clientY, r.path) : null;
+    if (name) {
+      e.preventDefault();
+      setCursor(i, { scroll: false });
+      void lookup(name, "def", true);
       return;
     }
     if (r.t === "line" || r.t === "ghost") setCursor(i, { extend: e.shiftKey, scroll: false });

@@ -2,9 +2,18 @@
 
 import { useSyncExternalStore } from "react";
 import { api, fetchBlob } from "./api";
+import type { SymbolResult } from "../../server/symbols";
 import type { Agent, Attr, FileDetail, FileEntry, Job, ProvRange, Review, Revision, SessionsInfo, Template, Thread } from "./types";
 import type { PrStatus } from "../../server/reviews";
 import { githubReviewMode } from "../../server/handoff";
+
+/** Go to definition / find usages in the palette: a choice of names (from the cursor line), then what was found. */
+interface SymbolPalette {
+  want: "def" | "uses";
+  names?: string[];
+  name?: string;
+  result?: SymbolResult;
+}
 
 export interface ComposerTarget {
   path: string | null;
@@ -41,6 +50,8 @@ export interface State {
   moveBlocks: number;
   dropped: { path: string }[];
   details: Map<string, FileDetail>;
+  /** files of the revision outside the change set the reviewer opened (shown after it, read-only), in that order */
+  opened: string[];
   blobs: Map<string, string[]>;
   threads: Thread[];
   jobs: Map<number, Job>;
@@ -52,7 +63,7 @@ export interface State {
   sidebarWidth: number;
   panelWidth: number;
   panel: "overview" | "threads" | "activity" | "session" | null;
-  palette: { open: boolean; mode: "all" | "files" | "explain" | "compare" | "agent" | "search"; query: string };
+  palette: { open: boolean; mode: "all" | "files" | "explain" | "compare" | "agent" | "search" | "symbol"; query: string; symbol?: SymbolPalette };
   help: boolean;
   /** the "Finish your review" dialog (the reviewer's review on GitHub) is open */
   ghReview: boolean;
@@ -99,6 +110,7 @@ const initial: State = {
   moveBlocks: 0,
   dropped: [],
   details: new Map(),
+  opened: [],
   blobs: new Map(),
   threads: [],
   jobs: new Map(),
@@ -196,7 +208,9 @@ export async function openReview(id: number) {
   });
   provQueue.length = 0;
   try {
-    const [{ review, revisions }, agents, templates] = await Promise.all([api.review(id), api.agents(), api.templates()]);
+    const [{ review, revisions }, agents] = await Promise.all([api.review(id), api.agents()]);
+    // what the agents are asked: about a change, or about a codebase being explored
+    const templates = await api.templates(review.kind);
     if (token !== loadToken) return;
     const rev = revisions[revisions.length - 1]?.seq ?? 1;
     const def = agents.find((a) => a.id === state.defaultAgent && a.available) ?? agents.find((a) => a.available) ?? agents[0];
@@ -385,7 +399,15 @@ async function pump() {
       const token = loadToken;
       const key = `${s.rev}|${s.ws}|${s.compare}`;
       try {
-        const ds = await api.details(s.reviewId!, { rev: s.rev, ws: s.ws, compare: s.compare, paths: batch });
+        // a file outside the change set (opened to read) comes from the revision's tree, not from the change set
+        const inChange = new Set(s.files.map((f) => f.path));
+        const [changed, other] = [batch.filter((p) => inChange.has(p)), batch.filter((p) => !inChange.has(p))];
+        const ds = (
+          await Promise.all([
+            changed.length ? api.details(s.reviewId!, { rev: s.rev, ws: s.ws, compare: s.compare, paths: changed }) : [],
+            other.length ? api.open(s.reviewId!, { rev: s.rev, paths: other }) : [],
+          ])
+        ).flat();
         // Fetch file contents (immutable, cached by blob sha) before publishing so rows render in one go.
         // (not binary ones: they have no text, and images are shown from their own URLs)
         await Promise.all(ds.flatMap((d) => (d.binary ? [] : [d.oldBlob, d.newBlob]).filter(Boolean).map((sha) => loadBlob(sha!))));
@@ -520,6 +542,11 @@ export async function markFile(path: string, value?: boolean) {
     return;
   }
   const f = s.files.find((x) => x.path === path);
+  if (!f && s.files.length) {
+    // a file opened to read, outside the change set
+    toast("This file is not part of the change: there is nothing in it to review.", "info");
+    return;
+  }
   const v = value ?? !(f && f.total > 0 && f.reviewed === f.total);
   lastLocalMark = Date.now();
   const d = s.details.get(path);
