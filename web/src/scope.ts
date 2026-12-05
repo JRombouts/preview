@@ -2,12 +2,13 @@
 // row so a change still reads in context (what git puts after `@@ … @@`, but nested: `class A › def fit`).
 //
 // Heuristic, per language family, and deliberately conservative: no label beats a wrong one.
-//   * code (Python, brace languages), YAML and JSON: walk up from the line; every line indented less than
-//     everything seen so far is an enclosing block, and the ones that look like definitions are the scope;
+//   * code (Python, brace languages, Haskell, Lean), YAML and JSON: walk up from the line; every line indented less
+//     than everything seen so far is an enclosing block, and the ones that look like definitions are the scope
+//     (in Lean, inside the namespaces and sections still open, which are not indented);
 //   * Markdown: the heading chain (outside code fences);
 //   * TOML / INI / systemd units: the nearest [section].
 
-export type Family = "py" | "brace" | "css" | "yaml" | "json" | "md" | "ini";
+export type Family = "py" | "brace" | "hs" | "lean" | "css" | "yaml" | "json" | "md" | "ini";
 
 const FAMILY: Record<string, Family> = {};
 const fam = (f: Family, exts: string) => exts.split(" ").forEach((e) => (FAMILY[e] = f));
@@ -16,6 +17,8 @@ fam(
   "brace",
   "ts tsx js jsx mjs cjs mts cts c h cc cpp cxx hh hpp hxx cu cuh m mm java kt kts scala sc swift go rs cs dart php zig proto groovy gradle sh bash zsh",
 );
+fam("hs", "hs");
+fam("lean", "lean");
 fam("css", "css scss less");
 fam("yaml", "yml yaml");
 fam("json", "json jsonc json5");
@@ -40,6 +43,8 @@ function indentOf(s: string): number {
 
 /** Lines that say nothing about nesting: comments, preprocessor lines, C++ access labels. */
 function isNoise(f: Family, t: string): boolean {
+  // comments: -- and {- -} (Haskell, with its {-# pragmas #-}), /- -/ (Lean)
+  if (f === "hs" || f === "lean") return /^(--|\{-|-\}|\/-|-\/|#)/.test(t);
   if (t.startsWith("#")) return f !== "md"; // comments (py, sh, yaml, toml) and the C preprocessor
   if (f === "yaml" || f === "py" || f === "ini") return false;
   if (t.startsWith("//") || t.startsWith("/*") || t.startsWith("*") || t.startsWith("<!--")) return true;
@@ -91,6 +96,15 @@ function isDefinition(f: Family, lines: string[], i: number): boolean {
       return /^"[^"]*"\s*:\s*[[{]/.test(raw);
     case "css":
       return /\{\s*$/.test(raw);
+    case "hs": {
+      // declarations; a function's equation: at the left margin always, indented (a where-bound helper, a method in
+      // an instance) when it has its = on the line; never a type signature (it stands above its equations)
+      if (/^(data|newtype|type|class|instance|pattern)\b/.test(raw)) return true;
+      if (!/^[a-z_][\w']*/.test(raw) || HS_KEYWORD.test(raw) || /^[a-z_][\w']*(\s*,\s*[a-z_][\w']*)*\s*::/.test(raw)) return false;
+      return indentOf(lines[i - 1]) === 0 || /[^=<>/:!|\\]=(?![=>])/.test(raw);
+    }
+    case "lean":
+      return LEAN_DEF.test(raw);
     case "brace": {
       const { text, end } = statementAt(lines, i);
       if (text.endsWith(";")) return false;
@@ -110,6 +124,32 @@ function isDefinition(f: Family, lines: string[], i: number): boolean {
     default:
       return false;
   }
+}
+
+const HS_KEYWORD = /^(let|in|where|if|then|else|case|of|do|module|import|deriving|infixl?|infixr|default|foreign)\b/;
+const LEAN_DEF =
+  /^(@\[.*?\]\s*)*((private|protected|public|noncomputable|partial|unsafe|nonrec|scoped|local)\s+)*(def|theorem|lemma|abbrev|instance|structure|class|inductive|axiom|opaque|example|macro_rules|macro|syntax|elab_rules|elab|notation|mutual)\b/;
+
+const leanCache = new WeakMap<string[], { open: Int32Array; parent: Map<number, number> }>();
+/**
+ * Lean's namespaces and sections, which are not indented: for each line, the innermost one still open after it
+ * (0: none), and for each of those the one around it.
+ */
+function leanBlocks(lines: string[]) {
+  let b = leanCache.get(lines);
+  if (b) return b;
+  b = { open: new Int32Array(lines.length + 1), parent: new Map() };
+  const stack: number[] = [];
+  for (let i = 1; i <= lines.length; i++) {
+    const t = lines[i - 1].trim();
+    if (/^((noncomputable|private|public)\s+)*(namespace|section)\b/.test(t)) {
+      b.parent.set(i, stack[stack.length - 1] ?? 0);
+      stack.push(i);
+    } else if (/^end\b/.test(t) && stack.length) stack.pop();
+    b.open[i] = stack[stack.length - 1] ?? 0;
+  }
+  leanCache.set(lines, b);
+  return b;
 }
 
 const headingCache = new WeakMap<string[], Int8Array>();
@@ -141,6 +181,17 @@ function headings(lines: string[]): Int8Array {
  * go by, stands for the target's.
  */
 export function scopeAt(lines: string[], f: Family, target: number, gone: string[] = []): number[] {
+  if (f === "lean") {
+    // the namespaces and sections open there, then the definitions by indentation
+    const { open, parent } = leanBlocks(lines);
+    const blocks: number[] = [];
+    for (let b = open[Math.min(target - 1, lines.length)] ?? 0; b; b = parent.get(b) ?? 0) blocks.unshift(b);
+    return [...blocks, ...nested(lines, f, target, gone)];
+  }
+  return nested(lines, f, target, gone);
+}
+
+function nested(lines: string[], f: Family, target: number, gone: string[]): number[] {
   if (f === "md") {
     const h = headings(lines);
     let level = !gone.length && h[target] ? h[target] : 7;
