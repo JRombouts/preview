@@ -22,10 +22,12 @@ import {
 import { api } from "../api";
 import type { Agent, Comment, Job, Thread } from "../types";
 import { gotoFile } from "../nav";
+import { startTour } from "../tour";
 import {
   forSession,
   githubDraftOf,
   githubTextGuess,
+  tourOf,
   isSessionAuthor,
   sessionAnsweredLast,
   toGithub as goesToGithub,
@@ -135,6 +137,37 @@ const isAgentAuthor = (a: string) => a !== "me" && !a.startsWith("github:") && !
  */
 function AgentBody({ thread, c, onEditForGithub }: { thread: Thread; c: Comment; onEditForGithub: (text: string) => void }) {
   const hasPr = useStore((s) => !!s.review?.pr_number);
+  const following = useStore((s) => (s.tour?.commentId === c.id ? s.tour : null));
+  const tour = tourOf(c.body);
+  if (tour) {
+    const list = tour.stops.map((st, i) => `${i + 1}. \`${st.path}:${st.line}${st.end > st.line ? `-${st.end}` : ""}\` — ${st.note}`).join("\n");
+    return (
+      <>
+        {tour.before && <Markdown text={tour.before} />}
+        <div className="tour-card">
+          <div className="tour-card-head">
+            <span className="tag">guided tour · {tour.stops.length} stops</span>
+            <span className="spacer" />
+            {following ? (
+              <span className="muted small">
+                following: stop {following.index + 1} of {following.stops.length}
+              </span>
+            ) : (
+              <button
+                className="mini primary"
+                title="Go through the stops one by one: F next, Shift+F back, Esc to end"
+                onClick={() => startTour(thread.id, c, tour.stops)}
+              >
+                Start tour ▸
+              </button>
+            )}
+          </div>
+          <Markdown text={list} />
+        </div>
+        {tour.after && <Markdown text={tour.after} />}
+      </>
+    );
+  }
   const d = githubDraftOf(c.body);
   if (!d)
     return (

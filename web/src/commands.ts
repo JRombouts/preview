@@ -21,6 +21,7 @@ import {
 import { DEFAULT_WIDTHS } from "./components/Resizer";
 import { jumpToMine } from "./components/NextSteps";
 import { actionTarget, activateRow, currentFile, gotoFile, moveCursor, nav, nextBlock, nextFile, nextUnreviewed, setCursor, toggleMarkdown } from "./nav";
+import { endTour, tourStep, tourSelection } from "./tour";
 
 export interface Command {
   id: string;
@@ -132,6 +133,22 @@ export const commands: Command[] = [
       if (i !== undefined) nav.scrollToIndex(i, "center");
     },
     when: inReview,
+  },
+  {
+    id: "tour-next",
+    title: "Guided tour: next stop",
+    section: "Navigate",
+    keys: ["f"],
+    run: () => tourStep(1),
+    when: () => !!getState().tour,
+  },
+  {
+    id: "tour-prev",
+    title: "Guided tour: previous stop",
+    section: "Navigate",
+    keys: ["Shift+F"],
+    run: () => tourStep(-1),
+    when: () => !!getState().tour,
   },
   { id: "top", title: "Go to top", section: "Navigate", keys: ["g g", "Home"], run: () => setCursor(0, { align: "start" }), when: inReview },
   { id: "bottom", title: "Go to bottom", section: "Navigate", keys: ["Shift+G", "End"], run: () => setCursor(nav.rows.length - 1), when: inReview },
@@ -513,6 +530,7 @@ export const commands: Command[] = [
       else if (s.ghReview) setState({ ghReview: false });
       else if (s.composer) setState({ composer: null });
       else if (s.turnFocus) setState({ turnFocus: null });
+      else if (s.tour && (!s.anchor || tourSelection())) endTour();
       else if (s.anchor) setState({ anchor: null });
       else (document.activeElement as HTMLElement | null)?.blur?.();
     },

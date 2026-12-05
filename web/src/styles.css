@@ -970,6 +970,57 @@ a.gh-tag:hover {
   font-family: var(--mono);
   font-size: 12px;
 }
+/* ---- guided tours ------------------------------------------------------------------------------------- */
+.tour-card {
+  margin: 8px 0;
+  padding: 6px 10px;
+  border: 1px dashed var(--accent);
+  border-radius: 6px;
+  background: var(--accent-bg);
+}
+.tour-card-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.tour-card-head .tag {
+  background: var(--accent);
+  color: var(--bg);
+}
+.tour-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  width: min(760px, calc(100vw - 32px));
+  max-height: 40vh;
+  overflow: auto;
+  z-index: 60;
+  padding: 8px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  background: var(--bg);
+  box-shadow: var(--shadow);
+}
+.tour-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.tour-head .where {
+  font-family: var(--mono);
+  font-size: 12px;
+  cursor: pointer;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tour-note {
+  margin-top: 4px;
+}
+
 /* ---- the reviewer's GitHub review ---------------------------------------------------------------------- */
 .in-review {
   display: flex;
