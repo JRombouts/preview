@@ -40,6 +40,7 @@ import { checkReply } from "./ghcomments.ts";
 import { REVIEW_EVENTS, editPending, githubReviewPlan, setPending, submitGithubReview, type ReviewEvent } from "./ghreview.ts";
 import { githubUsers } from "./ghusers.ts";
 import { searchCode } from "./search.ts";
+import { findSymbol } from "./symbols.ts";
 import { openFiles, revisionFiles } from "./tree.ts";
 import { provenanceFor, reviewPrefs, sessionsDTO, setReviewPrefs, setSessionState, turnDetail } from "./authoring.ts";
 import { invalidateReviewSessions } from "./provenance.ts";
@@ -210,6 +211,11 @@ export function createApp(opts: AppOptions = {}) {
   app.get("/api/reviews/:id/search", async (c) => {
     const r = getReview(Number(c.req.param("id")));
     return c.json(await searchCode(r, num(c.req.query("rev")), c.req.query("q") ?? "", { regex: bool(c.req.query("re")) }));
+  });
+  // go to definition / find usages: where a name is defined and used in the revision (?name=…&rev=…&from=<path>)
+  app.get("/api/reviews/:id/symbol", async (c) => {
+    const r = getReview(Number(c.req.param("id")));
+    return c.json(await findSymbol(r, num(c.req.query("rev")), c.req.query("name") ?? "", { from: c.req.query("from") || undefined }));
   });
   // the rest of the revision's code: every file in it (for the file finder), and any of them to read
   app.get("/api/reviews/:id/tree", async (c) => c.json(await revisionFiles(getReview(Number(c.req.param("id"))), num(c.req.query("rev")))));

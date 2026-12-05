@@ -9,6 +9,7 @@ import { attrColor, attrShort, viaText } from "./Session";
 import { getTokens, onHighlight, requestHighlight } from "../highlight";
 import { nav, isLine, isMd, setCursor, gotoFile, toggleMarkdown, closeFile } from "../nav";
 import { MdRowView } from "./MdView";
+import { lookup, nameAt } from "../symbols";
 import { isMarkdown } from "../mdblocks";
 import { Composer, ThreadView } from "./Thread";
 import { imageUrl } from "../api";
@@ -615,6 +616,14 @@ export function DiffView() {
     }
     if (r.t === "reviewedBlock") {
       setState({ hideReviewed: false });
+      return;
+    }
+    // Ctrl/⌘-click on a name: its definition
+    const name = r.t === "line" && (e.metaKey || e.ctrlKey) ? nameAt(e.clientX, e.clientY) : null;
+    if (name) {
+      e.preventDefault();
+      setCursor(i, { scroll: false });
+      void lookup(name, "def", true);
       return;
     }
     if (r.t === "line" || r.t === "ghost") setCursor(i, { extend: e.shiftKey, scroll: false });

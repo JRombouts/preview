@@ -16,6 +16,7 @@ import type {
 import type { Plan as GithubReviewPlan, ReviewEvent, SeenItem, SubmitResult as GithubReviewResult } from "../../server/ghreview";
 import type { GhUserHit } from "../../server/ghusers";
 import type { SearchResult } from "../../server/search";
+import type { SymbolResult } from "../../server/symbols";
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
@@ -123,6 +124,8 @@ export const api = {
     },
   ) => req("POST", `/api/reviews/${id}/prefs`, prefs),
   githubReview: (id: number) => req<GithubReviewPlan>("GET", `/api/reviews/${id}/github-review`),
+  symbol: (id: number, rev: number, name: string, from?: string) =>
+    req<SymbolResult>("GET", `/api/reviews/${id}/symbol?rev=${rev}&name=${encodeURIComponent(name)}${from ? `&from=${encodeURIComponent(from)}` : ""}`),
   search: (id: number, rev: number, q: string, regex: boolean) =>
     req<SearchResult>("GET", `/api/reviews/${id}/search?rev=${rev}&q=${encodeURIComponent(q)}${regex ? "&re=1" : ""}`),
   githubUsers: (id: number, q: string) => req<{ users: GhUserHit[] }>("GET", `/api/reviews/${id}/github-users?q=${encodeURIComponent(q)}`),

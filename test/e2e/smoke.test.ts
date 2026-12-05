@@ -331,77 +331,125 @@ test(
   },
 );
 
-test("exploring a codebase: plain code read in definitions, its own templates, search, no pull request", { timeout: 120_000 }, async () => {
-  const res = await fetch(`${base}/api/reviews`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-review": "1" },
-    body: JSON.stringify({ explore: "acme/shop", repoPath: work }),
-  });
-  assert.equal(res.status, 200, await res.clone().text());
-  const exploreId = ((await res.json()) as { id: number }).id;
-  const { page, errors } = await open(exploreId);
+test(
+  "exploring a codebase: plain code read in definitions, its own templates, search, definitions and usages, no pull request",
+  { timeout: 120_000 },
+  async () => {
+    const res = await fetch(`${base}/api/reviews`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-review": "1" },
+      body: JSON.stringify({ explore: "acme/shop", repoPath: work }),
+    });
+    assert.equal(res.status, 200, await res.clone().text());
+    const exploreId = ((await res.json()) as { id: number }).id;
+    const { page, errors } = await open(exploreId);
 
-  // plain code: no +/- signs, a line count instead of +N −0, "read" rather than "reviewed"
-  await page.locator(".screen.explore").waitFor();
-  assert.equal(await page.locator(".line .sign").first().isVisible(), false);
-  assert.match((await page.locator(".file-head .counts").first().textContent()) ?? "", /^\d+ lines$/);
-  await page.locator(".file-head button", { hasText: "Mark read" }).first().waitFor();
-  assert.equal(await page.locator(".topbar button", { hasText: /Review on GitHub|Finish your review/ }).count(), 0, "no pull request");
+    // plain code: no +/- signs, a line count instead of +N −0, "read" rather than "reviewed"
+    await page.locator(".screen.explore").waitFor();
+    assert.equal(await page.locator(".line .sign").first().isVisible(), false);
+    assert.match((await page.locator(".file-head .counts").first().textContent()) ?? "", /^\d+ lines$/);
+    await page.locator(".file-head button", { hasText: "Mark read" }).first().waitFor();
+    assert.equal(await page.locator(".topbar button", { hasText: /Review on GitHub|Finish your review/ }).count(), 0, "no pull request");
 
-  // the codebase's templates
-  await page.locator(".overview h4", { hasText: "Understand this codebase" }).waitFor();
-  const tpls = await page.locator(".overview .tpl b").allTextContents();
-  assert.deepEqual(tpls.slice(0, 2), ["Architecture overview", "Key concepts"]);
+    // the codebase's templates
+    await page.locator(".overview h4", { hasText: "Understand this codebase" }).waitFor();
+    const tpls = await page.locator(".overview .tpl b").allTextContents();
+    assert.deepEqual(tpls.slice(0, 2), ["Architecture overview", "Key concepts"]);
 
-  // read in definitions: j stops at the class, r marks it read and moves on
-  await page
-    .locator(".tree *", { hasText: /^cart\.py$/ })
-    .last()
-    .click();
-  await page.keyboard.press("j");
-  await page.locator(".line.cursor", { hasText: "class Cart" }).waitFor();
-  await page.keyboard.press("r");
-  await page.waitForFunction(() => /^[1-9]\d*\/\d+ lines read/.test(document.querySelector(".topprog")?.getAttribute("title") ?? ""));
+    // read in definitions: j stops at the class, r marks it read and moves on
+    await page
+      .locator(".tree *", { hasText: /^cart\.py$/ })
+      .last()
+      .click();
+    await page.keyboard.press("j");
+    await page.locator(".line.cursor", { hasText: "class Cart" }).waitFor();
+    await page.keyboard.press("r");
+    await page.waitForFunction(() => /^[1-9]\d*\/\d+ lines read/.test(document.querySelector(".topprog")?.getAttribute("title") ?? ""));
 
-  // an agent's answer is just that: no "Next: decide" (there are no next steps to take with a codebase)
-  const answer = await fetch(`${base}/api/reviews/${exploreId}/threads`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-review": "1" },
-    body: JSON.stringify({ body: "It is a shop.", author: "claude" }),
-  });
-  assert.equal(answer.status, 200);
-  await page
-    .locator(".panel button", { hasText: /^Threads/ })
-    .first()
-    .click();
-  await page.locator(".thread", { hasText: "It is a shop." }).waitFor();
-  assert.equal(await page.locator(".topbar .next-btn").count(), 0);
+    // an agent's answer is just that: no "Next: decide" (there are no next steps to take with a codebase)
+    const answer = await fetch(`${base}/api/reviews/${exploreId}/threads`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-review": "1" },
+      body: JSON.stringify({ body: "It is a shop.", author: "claude" }),
+    });
+    assert.equal(answer.status, 200);
+    await page
+      .locator(".panel button", { hasText: /^Threads/ })
+      .first()
+      .click();
+    await page.locator(".thread", { hasText: "It is a shop." }).waitFor();
+    assert.equal(await page.locator(".topbar .next-btn").count(), 0);
 
-  // search
-  await page.keyboard.press("/");
-  await page.locator(".palette input").pressSequentially("prices");
-  await page.locator(".palette .psection", { hasText: "src/cart.py" }).first().waitFor();
-  await page.keyboard.press("Escape");
+    // search
+    await page.keyboard.press("/");
+    await page.locator(".palette input").pressSequentially("prices");
+    await page.locator(".palette .psection", { hasText: "src/cart.py" }).first().waitFor();
+    await page.keyboard.press("Escape");
 
-  // new commits on GitHub: a sync makes a new revision, and "Δ since r1" shows them as a diff (not as plain code)
-  git(work, "checkout", "-q", "main");
-  writeFileSync(path.join(work, "docs/guide.md"), GUIDE.join("\n").replace("Refunds go back to the card.", "Refunds go back to the card, within 14 days."));
-  git(work, "commit", "-q", "-am", "refunds");
-  git(work, "push", "-q", "origin", "main");
-  git(work, "checkout", "-q", "discounts");
-  const sync = await fetch(`${base}/api/reviews/${exploreId}/refresh`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-review": "1" },
-    body: JSON.stringify({ github: true }),
-  });
-  assert.equal(((await sync.json()) as { seq: number }).seq, 2);
-  await page.reload();
-  await page.locator(".line").first().waitFor();
-  await page.locator(".topbar select").nth(1).selectOption({ label: "Δ since r1" });
-  await page.locator(".line.add", { hasText: "within 14 days" }).waitFor();
-  assert.equal(await page.locator(".screen.explore").count(), 0, "the diff looks like a diff");
-  assert.equal(await page.locator(".line.add .sign").first().isVisible(), true);
+    // go to a definition (g d: one of the names on the cursor line), back (g b), Ctrl/⌘-click a name, its usages (g r)
+    await page.keyboard.press("/");
+    await page.locator(".palette input").pressSequentially("PRICES[sku]");
+    await page.locator(".pitem", { hasText: "return PRICES[sku]" }).first().waitFor();
+    await page.keyboard.press("Enter");
+    const use = page.locator(".line.cursor", { hasText: "return PRICES[sku]" });
+    const definition = page.locator(".line.cursor", { hasText: 'PRICES = {"apple"' });
+    await use.waitFor();
+    await page.keyboard.press("g");
+    await page.keyboard.press("d");
+    await page.locator(".palette .pitem", { hasText: /^sku/ }).waitFor();
+    await page.locator(".palette input").pressSequentially("PRI");
+    await page.keyboard.press("Enter");
+    await definition.waitFor();
+    assert.equal(await page.locator(".palette").count(), 0, "one definition: straight there");
+    await page.keyboard.press("g");
+    await page.keyboard.press("b");
+    await use.waitFor();
+    const at = await page.evaluate(() => {
+      // the middle of the word PRICES on that line
+      const line = [...document.querySelectorAll(".line")].find((l) => l.textContent?.includes("return PRICES[sku]"))!;
+      const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+      for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+        const i = t.textContent!.indexOf("PRICES");
+        if (i < 0) continue;
+        const range = document.createRange();
+        range.setStart(t, i);
+        range.setEnd(t, i + 6);
+        const r = range.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      }
+      return null;
+    });
+    assert.ok(at);
+    await page.keyboard.down("Control");
+    await page.mouse.click(at.x, at.y);
+    await page.keyboard.up("Control");
+    await definition.waitFor();
+    await page.keyboard.press("g");
+    await page.keyboard.press("r");
+    await page.locator(".palette .psection", { hasText: "Definitions of PRICES" }).waitFor();
+    await page.locator(".palette .pitem", { hasText: "return PRICES[sku]" }).click();
+    await use.waitFor();
 
-  assert.deepEqual(errors, [], "no errors in the page");
-  await page.close();
-});
+    // new commits on GitHub: a sync makes a new revision, and "Δ since r1" shows them as a diff (not as plain code)
+    git(work, "checkout", "-q", "main");
+    writeFileSync(path.join(work, "docs/guide.md"), GUIDE.join("\n").replace("Refunds go back to the card.", "Refunds go back to the card, within 14 days."));
+    git(work, "commit", "-q", "-am", "refunds");
+    git(work, "push", "-q", "origin", "main");
+    git(work, "checkout", "-q", "discounts");
+    const sync = await fetch(`${base}/api/reviews/${exploreId}/refresh`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-review": "1" },
+      body: JSON.stringify({ github: true }),
+    });
+    assert.equal(((await sync.json()) as { seq: number }).seq, 2);
+    await page.reload();
+    await page.locator(".line").first().waitFor();
+    await page.locator(".topbar select").nth(1).selectOption({ label: "Δ since r1" });
+    await page.locator(".line.add", { hasText: "within 14 days" }).waitFor();
+    assert.equal(await page.locator(".screen.explore").count(), 0, "the diff looks like a diff");
+    assert.equal(await page.locator(".line.add .sign").first().isVisible(), true);
+
+    assert.deepEqual(errors, [], "no errors in the page");
+    await page.close();
+  },
+);

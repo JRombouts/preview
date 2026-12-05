@@ -2,9 +2,18 @@
 
 import { useSyncExternalStore } from "react";
 import { api, fetchBlob } from "./api";
+import type { SymbolResult } from "../../server/symbols";
 import type { Agent, Attr, FileDetail, FileEntry, Job, ProvRange, Review, Revision, SessionsInfo, Template, Thread } from "./types";
 import type { PrStatus } from "../../server/reviews";
 import { githubReviewMode } from "../../server/handoff";
+
+/** Go to definition / find usages in the palette: a choice of names (from the cursor line), then what was found. */
+interface SymbolPalette {
+  want: "def" | "uses";
+  names?: string[];
+  name?: string;
+  result?: SymbolResult;
+}
 
 export interface ComposerTarget {
   path: string | null;
@@ -54,7 +63,7 @@ export interface State {
   sidebarWidth: number;
   panelWidth: number;
   panel: "overview" | "threads" | "activity" | "session" | null;
-  palette: { open: boolean; mode: "all" | "files" | "explain" | "compare" | "agent" | "search"; query: string };
+  palette: { open: boolean; mode: "all" | "files" | "explain" | "compare" | "agent" | "search" | "symbol"; query: string; symbol?: SymbolPalette };
   help: boolean;
   /** the "Finish your review" dialog (the reviewer's review on GitHub) is open */
   ghReview: boolean;

@@ -21,6 +21,7 @@ import {
 import { DEFAULT_WIDTHS } from "./components/Resizer";
 import { jumpToMine } from "./components/NextSteps";
 import { actionTarget, activateRow, currentFile, gotoFile, moveCursor, nav, nextBlock, nextFile, nextUnreviewed, setCursor, toggleMarkdown } from "./nav";
+import { jumpBack, startSymbol } from "./symbols";
 
 export interface Command {
   id: string;
@@ -142,6 +143,30 @@ export const commands: Command[] = [
     keys: ["t", "Mod+p"],
     global: true,
     run: () => setState({ palette: { open: true, mode: "files", query: "" } }),
+    when: inReview,
+  },
+  {
+    id: "definition",
+    title: "Go to the definition of a name (the selection, or one on the line)",
+    section: "Navigate",
+    keys: ["g d"],
+    run: () => startSymbol("def"),
+    when: inReview,
+  },
+  {
+    id: "usages",
+    title: "Find the usages of a name (the selection, or one on the line)",
+    section: "Navigate",
+    keys: ["g r"],
+    run: () => startSymbol("uses"),
+    when: inReview,
+  },
+  {
+    id: "jump-back",
+    title: "Back to where you were before going to a definition or a usage",
+    section: "Navigate",
+    keys: ["g b", "Ctrl+o"],
+    run: () => jumpBack(),
     when: inReview,
   },
   {
