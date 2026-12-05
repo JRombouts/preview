@@ -1461,9 +1461,13 @@ pre.mermaid-error {
   border-top: 1px solid var(--border);
   background: var(--bg2);
 }
+/* the shortcuts: wide and near the top, the room for as many columns as fit */
+.overlay.help-overlay {
+  padding-top: 3vh;
+}
 .help {
-  width: min(980px, calc(100vw - 32px));
-  max-height: 80vh;
+  width: min(1280px, calc(100vw - 32px));
+  max-height: 94vh;
   overflow: auto;
   background: var(--bg);
   border-radius: 12px;
@@ -1481,15 +1485,40 @@ pre.mermaid-error {
   margin: 12px 0 4px;
 }
 .help-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 0 24px;
+  columns: 320px;
+  column-gap: 32px;
+}
+.hhead,
+.hrow {
+  break-inside: avoid;
+}
+.hsection:first-child h3 {
+  margin-top: 0;
 }
 .hrow {
   display: flex;
-  gap: 6px;
+  gap: 12px;
   align-items: center;
   padding: 2px 0;
+}
+.htitle {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.keys,
+.keyalt {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+  flex: none;
+}
+.keys {
+  gap: 4px;
+}
+.keysep {
+  color: var(--muted);
+  font-size: 11px;
 }
 .legend {
   display: inline-block;
