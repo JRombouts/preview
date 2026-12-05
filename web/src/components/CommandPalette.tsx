@@ -309,9 +309,7 @@ export function CommandPalette() {
                   <span className={`ptitle ${it.titleNode ? "code" : ""}`}>{it.titleNode ?? it.title}</span>
                   {it.subtitle && <span className="psub muted">{it.subtitle}</span>}
                   <span className="spacer" />
-                  {it.keys?.slice(0, 2).map((k) => (
-                    <kbd key={k}>{formatKey(k)}</kbd>
-                  ))}
+                  {it.keys && <Keys keys={it.keys} />}
                 </div>
               </div>
             );
@@ -330,6 +328,25 @@ function ranked_push(arr: Item[], it: Item) {
   arr.push(it);
 }
 
+/** A command's keys: up to two alternatives (`N` / `]`), a sequence key by key (`G` then `D`); never wrapped. */
+function Keys({ keys }: { keys: string[] }) {
+  return (
+    <span className="keys">
+      {keys.slice(0, 2).map((k, i) => (
+        <span key={k} className="keyalt">
+          {i > 0 && <span className="keysep">/</span>}
+          {k.split(" ").map((chord, j) => (
+            <span key={j} className="keyalt">
+              {j > 0 && <span className="keysep">then</span>}
+              <kbd>{formatKey(chord)}</kbd>
+            </span>
+          ))}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 export function HelpOverlay() {
   const help = useStore((s) => s.help);
   if (!help) return null;
@@ -340,23 +357,26 @@ export function HelpOverlay() {
     if (!a) sections.set(c.section, (a = []));
     a.push(c);
   }
+  const row = (c: (typeof commands)[number]) => (
+    <div key={c.id} className="hrow">
+      <span className="htitle">{c.title}</span>
+      <Keys keys={c.keys!} />
+    </div>
+  );
   return (
-    <div className="overlay" onMouseDown={() => setState({ help: false })}>
+    <div className="overlay help-overlay" onMouseDown={() => setState({ help: false })}>
       <div className="help" onMouseDown={(e) => e.stopPropagation()}>
         <h2>Keyboard shortcuts</h2>
+        {/* sections flow down and across columns, like a newspaper: no column waits for the longest section */}
         <div className="help-grid">
-          {[...sections].map(([name, cs]) => (
-            <div key={name}>
-              <h3>{name}</h3>
-              {cs.map((c) => (
-                <div key={c.id} className="hrow">
-                  <span>{c.title}</span>
-                  <span className="spacer" />
-                  {c.keys!.slice(0, 2).map((k) => (
-                    <kbd key={k}>{formatKey(k)}</kbd>
-                  ))}
-                </div>
-              ))}
+          {[...sections].map(([name, [first, ...rest]]) => (
+            <div key={name} className="hsection">
+              {/* (a heading never ends a column on its own: it stays with its first row) */}
+              <div className="hhead">
+                <h3>{name}</h3>
+                {row(first)}
+              </div>
+              {rest.map(row)}
             </div>
           ))}
         </div>
