@@ -19,6 +19,7 @@ import {
   changeSetFor,
   getReview,
   getThread,
+  isExplore,
   prStatus,
   revision,
   snapshot,
@@ -26,7 +27,7 @@ import {
   threadsFor,
 } from "./reviews.ts";
 
-export interface Template {
+interface Template {
   id: string;
   label: string;
   mode: AgentMode;
@@ -35,7 +36,7 @@ export interface Template {
   hint: string;
 }
 
-export const TEMPLATES: Template[] = [
+const TEMPLATES: Template[] = [
   {
     id: "explain",
     label: "Explain",
@@ -93,6 +94,53 @@ export const TEMPLATES: Template[] = [
     ask: "Measure the performance impact of this code. Write a small, self-contained micro-benchmark in the scratch directory given below (NOT in the repository), comparing the base implementation with the head implementation where possible (use `git show <base>:<path>` to obtain the old version). Run it, then report: methodology, a Markdown table of results (with units and variance), and a one-paragraph interpretation. If a fair benchmark is not possible, explain why and do a complexity analysis instead. Do not modify files in the repository.",
   },
 ];
+
+/** Asking about a codebase being explored (no change to review): what it is, how it is built, how it works. */
+const EXPLORE_TEMPLATES: Template[] = [
+  {
+    id: "overview",
+    label: "Architecture overview",
+    mode: "read",
+    scopes: ["changeset"],
+    hint: "What it is, its parts, how they fit",
+    ask: "Give an overview of this codebase for a developer who is new to it. 1) What it is for, in 2-3 sentences. 2) Its main components (modules, layers or packages): for each, what it is responsible for and where it lives (`path`). 3) How they fit together: one Mermaid diagram of the main components and the main data or control flow between them. 4) The key abstractions to know first, each with the `path:line` of its definition. 5) Where to start reading: 3-5 files, in order, and why. Read the code (start from the README, the build files and the entry points) rather than guessing.",
+  },
+  {
+    id: "concepts",
+    label: "Key concepts",
+    mode: "read",
+    scopes: ["changeset", "file"],
+    hint: "The core abstractions and how they relate",
+    ask: "Explain the key concepts of this codebase (or of the part anchored above): the core types, classes, interfaces or modules a reader must understand, the important ones first (5-12). For each: what it represents, its main responsibilities, where it is defined (`path:line`), and what uses it. Then one Mermaid classDiagram (or flowchart) of how they relate. Finish with a short glossary of the domain terms used in the code.",
+  },
+  {
+    id: "explain",
+    label: "Explain",
+    mode: "read",
+    scopes: ["changeset", "file", "lines"],
+    hint: "What this does and how it fits",
+    ask: "Explain this code to a developer who is new to the codebase: what it does, how it works step by step, how it fits into the rest (who calls it, what it relies on), and anything surprising. Prefer concrete references (`path:line`) over generalities.",
+  },
+  {
+    id: "trace",
+    label: "How it's used",
+    mode: "read",
+    scopes: ["file", "lines"],
+    hint: "Callers, data flow, where it fits",
+    ask: "Trace how this code is used: who calls it (`path:line`; search the code, don't guess), what it calls, the data flowing in and out, and the typical path through the program that reaches it. End with a Mermaid sequenceDiagram of the most common path.",
+  },
+  {
+    id: "diagram",
+    label: "Diagram",
+    mode: "read",
+    scopes: ["changeset", "file", "lines"],
+    hint: "Mermaid diagrams of structure and flow",
+    ask: "Explain this code visually: one to three Mermaid diagrams (flowchart, sequenceDiagram, stateDiagram or classDiagram, whichever fits) of its structure and its control or data flow, with short labels. Follow each diagram with 2-4 sentences.",
+  },
+];
+
+/** The templates for a review, or for a codebase being explored. */
+export const templatesFor = (kind: ReviewRow["kind"]) => (kind === "explore" ? EXPLORE_TEMPLATES : TEMPLATES);
 
 // ---------------------------------------------------------------------------------------------------------
 
@@ -162,7 +210,11 @@ export function dispatchMentions(review: ReviewRow, thread: ThreadRow, comment: 
   return agents.map((a) => enqueue(review, thread, a, "comment", mode ?? "edit"));
 }
 
+/** What an agent may do in a review: exploring a codebase, it reads, never edits or runs things there. */
+export const jobMode = (review: ReviewRow, mode: AgentMode): AgentMode => (isExplore(review) ? "read" : mode);
+
 export function enqueue(review: ReviewRow, thread: ThreadRow, agent: AgentConfig, kind: string, mode: AgentMode): number {
+  mode = jobMode(review, mode);
   const t = now();
   const { lastInsertRowid: id } = exec(
     "insert into jobs (review_id, thread_id, agent, kind, status, created_at) values (?, ?, ?, ?, 'queued', ?)",
@@ -351,7 +403,21 @@ export async function buildPrompt(
       "",
     );
   }
-  if (!opts.followUp) {
+  const explore = isExplore(review);
+  if (explore && !opts.followUp) {
+    // a whole codebase, not a change: say what it is and how it is laid out (a list of hundreds of files says little)
+    lines.push(
+      `You are @${agent.id}, an AI agent in a code-reading tool. A developer is exploring a codebase they want to understand, and is talking to you in a thread. Your final message is posted verbatim as your reply in that thread.`,
+      "",
+      "## The codebase",
+      `- Repository: ${review.gh_slug} (https://github.com/${review.gh_slug}), ${review.head_branch} at commit ${rev.head_commit}`,
+      `- Checked out at ${review.workdir}, your working directory: the version the developer is reading. Read anything there.`,
+    );
+    if (review.description?.trim()) lines.push(`- Description: ${review.description.trim().slice(0, 1000)}`);
+    lines.push("", `### Layout (${cs.files.length} files)`, ...layout(cs.files.map((f) => ({ path: f.path, lines: f.added }))));
+  } else if (explore) {
+    lines.push(`(Follow-up in the same thread. The codebase is at revision r${rev.seq}.)`);
+  } else if (!opts.followUp) {
     lines.push(
       `You are @${agent.id}, an AI agent embedded in a code review tool. A human is reviewing a change set and is talking to you in a review thread. Your final message is posted verbatim as your reply in that thread.`,
       "",
@@ -381,7 +447,7 @@ export async function buildPrompt(
   }
 
   lines.push("", "## Thread anchor");
-  if (!thread.path) lines.push("The whole change set.");
+  if (!thread.path) lines.push(explore ? "The whole codebase." : "The whole change set.");
   else if (!thread.line_start) lines.push(`The whole file \`${thread.path}\`.`);
   else {
     const where = anchor ?? { path: thread.path, side: thread.side ?? "head", line: thread.line_end!, lineStart: thread.line_start };
@@ -406,8 +472,10 @@ export async function buildPrompt(
     for (const c of comments.slice(0, -1)) lines.push(`**${authorLabel(c.author)}:** ${c.body}`, "");
   }
 
-  lines.push("", "## Reviewer's message", latest?.body ?? "(none)", "", "## How to respond");
-  if (mode === "edit" && !stateless) {
+  lines.push("", explore ? "## The developer's message" : "## Reviewer's message", latest?.body ?? "(none)", "", "## How to respond");
+  if (explore) {
+    lines.push("- Read-only: investigate as needed (read files, search the code), but do not modify any files or run the project.");
+  } else if (mode === "edit" && !stateless) {
     lines.push(
       "- If the reviewer asks a question, answer it; do not change files.",
       "- If the reviewer asks for a change, make it directly in the working tree files. Keep it minimal and focused on the request. Do NOT commit, stage, stash, switch branches or reset. Your edits will be shown to the reviewer as a new revision of the change set.",
@@ -432,9 +500,17 @@ export async function buildPrompt(
   );
 
   if (stateless) {
-    // Stateless chat models cannot read the repo: include the relevant diff text.
+    // Stateless chat models cannot read the repo: include the relevant diff text (exploring: the code itself, of the
+    // file asked about, or the README for the whole codebase; every line of it is "added" against the empty base)
     const ctxLines: string[] = [];
-    const files = thread.path ? cs.files.filter((f) => f.path === thread.path) : cs.files.filter((f) => !f.generated && !f.binary).slice(0, 40);
+    const readme = cs.files.find((f) => /^readme(\.\w+)?$/i.test(f.path));
+    const files = thread.path
+      ? cs.files.filter((f) => f.path === thread.path)
+      : explore
+        ? readme
+          ? [readme]
+          : []
+        : cs.files.filter((f) => !f.generated && !f.binary).slice(0, 40);
     let budget = 120_000;
     for (const f of files) {
       const patch = await git.run(["diff", "--no-color", "-U5", rev.base_tree, rev.head_tree, "--", f.path], { allowFail: true });
@@ -445,7 +521,14 @@ export async function buildPrompt(
     const system = lines.join("\n");
     const history: { role: "system" | "user" | "assistant"; content: string }[] = [
       { role: "system", content: system },
-      { role: "user", content: "Here is the relevant part of the diff:\n\n```diff\n" + ctxLines.join("\n") + "\n```" },
+      {
+        role: "user",
+        content:
+          (explore ? "Here is the code (as a diff against nothing):" : "Here is the relevant part of the diff:") +
+          "\n\n```diff\n" +
+          ctxLines.join("\n") +
+          "\n```",
+      },
     ];
     for (const c of comments.slice(0, -1)) history.push({ role: c.author === agent.id ? "assistant" : "user", content: c.body });
     history.push({ role: "user", content: latest?.body ?? "" });
@@ -454,6 +537,26 @@ export async function buildPrompt(
   return { prompt: lines.join("\n") };
 }
 
-export function templateById(id: string) {
-  return TEMPLATES.find((t) => t.id === id);
+/**
+ * A codebase's layout for an agent: its directories two levels deep with their file and line counts, the biggest
+ * first (at most 40), so it knows where the code is without a list of every file.
+ */
+function layout(files: { path: string; lines: number }[]): string[] {
+  const dirs = new Map<string, { files: number; lines: number }>();
+  for (const f of files) {
+    const parts = f.path.split("/");
+    const key = parts.length === 1 ? "(top level)" : parts.slice(0, Math.min(2, parts.length - 1)).join("/") + "/";
+    const d = dirs.get(key) ?? { files: 0, lines: 0 };
+    d.files++;
+    d.lines += f.lines;
+    dirs.set(key, d);
+  }
+  const rows = [...dirs].sort((a, b) => b[1].lines - a[1].lines);
+  const out = rows.slice(0, 40).map(([k, d]) => `- ${k} ${d.files} file${d.files === 1 ? "" : "s"}, ${d.lines} lines`);
+  if (rows.length > 40) out.push(`- … and ${rows.length - 40} more directories`);
+  return out;
+}
+
+export function templateById(id: string, kind: ReviewRow["kind"] = "review") {
+  return templatesFor(kind).find((t) => t.id === id);
 }

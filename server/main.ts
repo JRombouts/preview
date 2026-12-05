@@ -8,7 +8,7 @@ import { reviewSessions } from "./provenance.ts";
 import { turnKey } from "./sessions.ts";
 import type { ReviewRow } from "./reviews.ts";
 import { isWorkdirBusy } from "./jobs.ts";
-import { getReview, hasPr, listReviews, prStatus, refreshFromGithub, snapshot, syncGithub } from "./reviews.ts";
+import { getReview, hasPr, isExplore, listReviews, prStatus, refreshFromGithub, snapshot, syncGithub } from "./reviews.ts";
 import { getDb } from "./db.ts";
 import { gitFor } from "./git.ts";
 import { tailscaleSelf } from "./tailscale.ts";
@@ -48,7 +48,8 @@ export function startServer(port = DEFAULT_PORT, host = "127.0.0.1") {
           ghChecked.set(r.id, Date.now());
           void refreshFromGithub(full).catch((e) => console.error(`[preview] background GitHub check of #${r.id} failed: ${(e as Error).message}`));
         }
-        if (!hasSubscribers(r.id) || isWorkdirBusy(r.workdir)) continue;
+        // a codebase being explored changes only when synced with GitHub
+        if (!hasSubscribers(r.id) || isWorkdirBusy(r.workdir) || isExplore(full)) continue;
         // Only record a revision once the working tree has been stable for one poll interval, so an editor or an
         // interactive agent saving many files in a burst produces one revision instead of dozens.
         try {

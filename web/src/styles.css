@@ -970,6 +970,22 @@ a.gh-tag:hover {
   font-family: var(--mono);
   font-size: 12px;
 }
+/* ---- exploring a codebase: plain code, not a diff (every line is "new") ---------------------------------- */
+.explore .line.add,
+.explore .line.is-r.add {
+  background: transparent;
+}
+.explore .line .ln.lo,
+.explore .line .sign,
+.explore .file-head .status {
+  display: none;
+}
+.explore .mdrow.md-add .md-body,
+.explore .mdrow.md-allnew .md-body {
+  background: transparent;
+  border-left-color: transparent;
+}
+
 /* ---- the reviewer's GitHub review ---------------------------------------------------------------------- */
 .in-review {
   display: flex;

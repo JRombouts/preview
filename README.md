@@ -235,6 +235,23 @@ other binary assets count little). The changed files are coloured by lines chang
 review ("To review"). Hover for details, click a file to open it, click a directory to zoom in. The current file is
 outlined. Sizes come from the local git objects; nothing is fetched.
 
+## Exploring a codebase
+
+preview also helps you understand a codebase you don't know yet. Under **Explore a codebase** on the start page,
+enter a GitHub repository (`owner/repo`, `owner/repo@branch` or its URL). It is cloned once into preview's data
+folder and shown as plain code, with every file there to read rather than as a diff.
+
+* **Ask** in the Overview: **Architecture overview** (what it is, its parts, how they fit, where to start) and
+  **Key concepts** (the core abstractions and how they relate). On a file or lines: **Explain**, **How it's used** (callers and data flow) and **Diagram**. Or ask anything
+  with `@claude` in a comment. The agents read the code; they never change it or run it.
+* **Read** in units of top-level definitions (a function or class with the comment above it; a long class at its
+  members): `j` / `k` move between them, `r` marks one read, and the progress shows how much you have read.
+* **Search** with `/`, and comment anywhere: comments without an `@agent` are your notes.
+* **Keep up**: `g p` fetches the branch again. New commits become a new revision, so you see what changed since you
+  read it.
+
+Exploring is separate from your work: your sessions never see these threads or get these comments.
+
 ## Agents
 
 By default `@claude` runs `claude -p` and `@codex` runs `codex exec` in the review's working directory, so they use

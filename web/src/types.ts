@@ -30,6 +30,8 @@ export interface Review {
   description_draft?: string | null;
   /** who wrote the title as the pull request's title (null: the review's generated name) */
   title_by?: string | null;
+  /** "review" (a change) or "explore" (a whole codebase, read to understand it) */
+  kind?: "review" | "explore";
   revs?: number;
   last_added?: number;
   last_deleted?: number;
@@ -55,6 +57,8 @@ export interface FileEntry {
   status: string;
   similarity: number | null;
   binary: boolean;
+  /** a submodule: the commit of the other repository it points at */
+  submodule?: string;
   generated: boolean;
   large: boolean;
   added: number;

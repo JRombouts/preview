@@ -62,22 +62,42 @@ function Overview() {
   if (!review) return null;
   const csThreads = threads.filter((t) => !t.path);
   const pct = progress.total ? Math.round((100 * progress.reviewed) / progress.total) : 100;
+  // a codebase being explored, not a change: what it is, how much of it you have read, and what to ask
+  const explore = review.kind === "explore";
+  const head = revisions.find((r) => r.seq === rev)?.head_commit;
   return (
     <div className="overview">
       <section>
-        <div className="muted small">
-          {review.source === "local" && tildify(review.repo_path)}
-          {review.source === "local" && review.pr_url && " · "}
-          {review.pr_url && (
-            <a href={review.pr_url} target="_blank" rel="noreferrer">
-              {review.gh_slug}#{review.pr_number}
+        {explore && (
+          <div className="small">
+            <a href={`https://github.com/${review.gh_slug}`} target="_blank" rel="noreferrer">
+              {review.gh_slug}
             </a>
-          )}
-        </div>
-        <div className="kv small">
-          <span className="muted">base</span> <code>{review.base_ref.length === 40 ? review.base_ref.slice(0, 10) : review.base_ref}</code>
-          <span className="muted">head</span> <code>{review.head_ref === "WORKTREE" ? "working tree" : review.head_ref}</code>
-        </div>
+            <span className="muted">
+              {" "}
+              · {review.head_branch}
+              {head ? ` at ${head.slice(0, 10)}` : ""}
+            </span>
+          </div>
+        )}
+        {explore && review.description && <p className="muted small">{review.description}</p>}
+        {!explore && (
+          <div className="muted small">
+            {review.source === "local" && tildify(review.repo_path)}
+            {review.source === "local" && review.pr_url && " · "}
+            {review.pr_url && (
+              <a href={review.pr_url} target="_blank" rel="noreferrer">
+                {review.gh_slug}#{review.pr_number}
+              </a>
+            )}
+          </div>
+        )}
+        {!explore && (
+          <div className="kv small">
+            <span className="muted">base</span> <code>{review.base_ref.length === 40 ? review.base_ref.slice(0, 10) : review.base_ref}</code>
+            <span className="muted">head</span> <code>{review.head_ref === "WORKTREE" ? "working tree" : review.head_ref}</code>
+          </div>
+        )}
         {compare !== null ? (
           <div className="bigprog">
             <span className="small">
@@ -91,7 +111,8 @@ function Overview() {
               <div className="fill" style={{ width: `${pct}%` }} />
             </div>
             <span className="small">
-              {progress.reviewed}/{progress.total} lines reviewed ({pct}%){progress.fresh ? ` · ${progress.fresh} new since your review` : ""}
+              {progress.reviewed}/{progress.total} lines {explore ? "read" : "reviewed"} ({pct}%)
+              {progress.fresh ? ` · ${progress.fresh} new since ${explore ? "you read them" : "your review"}` : ""}
             </span>
           </div>
         )}
@@ -100,18 +121,18 @@ function Overview() {
         </div>
       </section>
 
-      <PrDescription />
+      {!explore && <PrDescription />}
 
-      <NextSteps />
+      {!explore && <NextSteps />}
 
       <section>
-        <h4>Where it lands</h4>
+        <h4>{explore ? "Map" : "Where it lands"}</h4>
         <RepoMap />
       </section>
 
       <section>
         <h4>
-          Understand this change
+          {explore ? "Understand this codebase" : "Understand this change"}
           <span className="spacer" />
           <select className="mini" value={agent} onChange={(e) => setDefaultAgent(e.target.value)} title="Default agent (Shift+A)">
             {agents.map((a) => (
@@ -141,17 +162,25 @@ function Overview() {
           <Composer target={{ path: null, side: null, lineStart: null, lineEnd: null }} initial={`@${agent} `} onCancel={() => setAsking(false)} />
         ) : (
           <button className="reply-btn" onClick={() => setAsking(true)}>
-            Ask or comment on the whole change set…
+            {explore ? "Ask about the whole codebase…" : "Ask or comment on the whole change set…"}
           </button>
         )}
         <p className="muted small">
-          Tip: select lines and press <kbd>E</kbd> to explain just those, or <kbd>A</kbd> to ask an agent to change them.
+          {explore ? (
+            <>
+              Tip: select lines and press <kbd>E</kbd> to explain just those; <kbd>/</kbd> searches the code.
+            </>
+          ) : (
+            <>
+              Tip: select lines and press <kbd>E</kbd> to explain just those, or <kbd>A</kbd> to ask an agent to change them.
+            </>
+          )}
         </p>
       </section>
 
       {csThreads.length > 0 && (
         <section>
-          <h4>Change-set threads</h4>
+          <h4>{explore ? "About the whole codebase" : "Change-set threads"}</h4>
           {[...csThreads].reverse().map((t) => (
             <ThreadView key={t.id} thread={t} />
           ))}
@@ -170,9 +199,7 @@ function Overview() {
                 {r.cause}
               </span>
               <span className="spacer" />
-              <span className="small muted">
-                +{r.added} −{r.deleted}
-              </span>
+              <span className="small muted">{explore ? `${r.added} lines` : `+${r.added} −${r.deleted}`}</span>
               {r.seq < rev && (
                 <button className="mini" title={`Interdiff r${r.seq} → r${rev}`} onClick={() => void setCompare(compare === r.seq ? null : r.seq)}>
                   {compare === r.seq ? "✕ Δ" : "Δ"}

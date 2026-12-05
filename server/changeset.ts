@@ -21,6 +21,8 @@ export interface FileChange {
   oldMode: string;
   newMode: string;
   binary: boolean;
+  /** a submodule: a pointer to a commit of another repository (oldBlob/newBlob are those commits), no lines */
+  submodule: boolean;
   hunks: Hunk[];
   wsHunks: Hunk[];
   added: number;
@@ -120,8 +122,9 @@ async function build(git: Git, baseTree: string, headTree: string, attrSource?: 
     const pf = patches.get(pkey) ?? findLoose(patches, oldBlob, newBlob);
     const wf = wsPatches.get(pkey) ?? findLoose(wsPatches, oldBlob, newBlob);
     const isSubmodule = oldMode === "160000" || newMode === "160000";
-    const hunks = pf?.hunks ?? [];
-    const wsHunks = wf?.hunks ?? (pf ? [] : hunks);
+    // a submodule's "Subproject commit <id>" line is not code to review or read
+    const hunks = isSubmodule ? [] : (pf?.hunks ?? []);
+    const wsHunks = isSubmodule ? [] : (wf?.hunks ?? (pf ? [] : hunks));
     const add = addedLines(hunks);
     const del = deletedLines(hunks);
     const wsAdd = addedLines(wsHunks);
@@ -140,6 +143,7 @@ async function build(git: Git, baseTree: string, headTree: string, attrSource?: 
       oldMode,
       newMode,
       binary: !!pf?.binary || isSubmodule,
+      submodule: isSubmodule,
       hunks,
       wsHunks,
       added: add.size,

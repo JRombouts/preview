@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { gitFor } from "./git.ts";
 import { agentInfos, getAgent } from "./agents.ts";
 import { publish, subscribe } from "./events.ts";
-import { TEMPLATES, cancelJob, dispatchMentions, enqueue, listJobs, templateById } from "./jobs.ts";
+import { cancelJob, dispatchMentions, enqueue, listJobs, templateById, templatesFor } from "./jobs.ts";
 import {
   HttpError,
   addComment,
@@ -492,11 +492,11 @@ export function createApp(opts: AppOptions = {}) {
   });
 
   // ---- explain ---------------------------------------------------------------------------------------
-  app.get("/api/templates", (c) => c.json(TEMPLATES.map(({ ask: _ask, ...t }) => t)));
+  app.get("/api/templates", (c) => c.json(templatesFor(c.req.query("kind") === "explore" ? "explore" : "review").map(({ ask: _ask, ...t }) => t)));
   app.post("/api/reviews/:id/explain", async (c) => {
     const r = getReview(Number(c.req.param("id")));
     const b = await c.req.json();
-    const tpl = templateById(b.template ?? "explain");
+    const tpl = templateById(b.template ?? "explain", r.kind);
     if (!tpl) throw new HttpError(400, "unknown template");
     const agent = getAgent(b.agent ?? "claude");
     if (!agent) throw new HttpError(400, "unknown agent");

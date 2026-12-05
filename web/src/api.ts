@@ -43,7 +43,8 @@ const qs = (o: Record<string, unknown>) =>
 
 export const api = {
   reviews: () => req<Review[]>("GET", "/api/reviews"),
-  createReview: (b: { repoPath?: string; base?: string; head?: string; pr?: string; title?: string }) => req<Review>("POST", "/api/reviews", b),
+  createReview: (b: { repoPath?: string; base?: string; head?: string; pr?: string; title?: string; explore?: string }) =>
+    req<Review>("POST", "/api/reviews", b),
   archiveReview: (id: number) => req("DELETE", `/api/reviews/${id}`),
   review: (id: number) => req<{ review: Review; revisions: Revision[] }>("GET", `/api/reviews/${id}`),
   refresh: (id: number, github = false) =>
@@ -103,7 +104,7 @@ export const api = {
     },
   ) => req<{ thread: Thread; jobs: number[] }>("POST", `/api/reviews/${id}/explain`, b),
   agents: () => req<Agent[]>("GET", "/api/agents"),
-  templates: () => req<Template[]>("GET", "/api/templates"),
+  templates: (kind?: Review["kind"]) => req<Template[]>("GET", `/api/templates${kind === "explore" ? "?kind=explore" : ""}`),
   jobs: (id: number) => req<Job[]>("GET", `/api/reviews/${id}/jobs`),
   cancelJob: (jid: number) => req("POST", `/api/jobs/${jid}/cancel`),
   sessions: (id: number) => req<SessionsInfo>("GET", `/api/reviews/${id}/sessions`),

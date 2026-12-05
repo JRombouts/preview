@@ -5,6 +5,7 @@ import type { FileDetail, FileEntry, Hunk, Thread } from "./types";
 import type { ComposerTarget } from "./store";
 import { familyOf, scopeAt } from "./scope";
 import { isMarkdown, mdRows, type MdRow } from "./mdblocks";
+import { readingBlocks } from "./readblocks";
 
 export type Row =
   | { t: "file"; key: string; path: string }
@@ -65,6 +66,8 @@ export interface FileRowOpts {
   composer: ComposerTarget | null;
   /** show Markdown files rendered */
   md?: boolean;
+  /** a codebase being explored: a file is read in its definitions, not as one change (see readblocks.ts) */
+  explore?: boolean;
 }
 
 export interface FileRows {
@@ -76,7 +79,22 @@ export interface FileRows {
 const cache = new Map<string, { deps: unknown[]; out: FileRows }>();
 
 export function fileRows(f: FileEntry, d: FileDetail | undefined, oldLines: string[] | undefined, newLines: string[] | undefined, o: FileRowOpts): FileRows {
-  const deps = [d, oldLines, newLines, o.context, o.fullContext, o.expandedGaps, o.hideReviewed, o.collapsed, o.forced, o.threads, o.composer, f, o.md];
+  const deps = [
+    d,
+    oldLines,
+    newLines,
+    o.context,
+    o.fullContext,
+    o.expandedGaps,
+    o.hideReviewed,
+    o.collapsed,
+    o.forced,
+    o.threads,
+    o.composer,
+    f,
+    o.md,
+    o.explore,
+  ];
   const hit = cache.get(f.path);
   if (hit && hit.deps.length === deps.length && hit.deps.every((x, i) => x === deps[i])) return hit.out;
   const out = build(f, d, oldLines, newLines, o);
@@ -117,11 +135,12 @@ function build(f: FileEntry, d: FileDetail | undefined, oldLines: string[] | und
     }
   }
   if (f.binary) {
-    rows.push({ t: "note", key: `${p}|note`, path: p, text: "Binary file" });
+    const text = f.submodule ? `Submodule: another repository, at commit ${f.submodule.slice(0, 10)}. Its code is not part of this one.` : "Binary file";
+    rows.push({ t: "note", key: `${p}|note`, path: p, text });
     pushFileLevelThreads();
     return { rows, blocks };
   }
-  if ((f.generated || f.large) && !o.forced) {
+  if ((f.generated || (f.large && !o.explore)) && !o.forced) {
     rows.push({
       t: "note",
       key: `${p}|note`,
@@ -133,7 +152,8 @@ function build(f: FileEntry, d: FileDetail | undefined, oldLines: string[] | und
     return { rows, blocks };
   }
   if (!d || (d.oldBlob && !oldLines) || (d.newBlob && !newLines)) {
-    rows.push({ t: "placeholder", key: `${p}|ph`, path: p, est: Math.min(4000, (f.added + f.deleted + 8) * LINE_H) });
+    // as tall as it will be (roughly): a low guess makes everything below jump when it loads
+    rows.push({ t: "placeholder", key: `${p}|ph`, path: p, est: (f.added + f.deleted + 8) * LINE_H });
     return { rows, blocks };
   }
   const OL = oldLines ?? [];
@@ -180,8 +200,10 @@ function build(f: FileEntry, d: FileDetail | undefined, oldLines: string[] | und
     a.push(g);
   }
 
-  // Which hunks are fully reviewed (for the "unreviewed only" focus mode)?
-  const hunks = d.hunks;
+  // Which hunks are fully reviewed (for the "unreviewed only" focus mode)? Exploring, a new file is read in its
+  // definitions: each is a block of its own (what j / k, c, E and r work on)
+  const allNew = d.hunks.length === 1 && d.hunks[0].oldCount === 0 && hunkNewFrom(d.hunks[0]) === 1 && d.hunks[0].newCount === NL.length;
+  const hunks = o.explore && allNew ? readingBlocks(NL, p).map(([a, b]) => ({ oldStart: 0, oldCount: 0, newStart: a, newCount: b - a + 1 })) : d.hunks;
   const reviewedHunk = hunks.map((h) => {
     if (!o.hideReviewed) return false;
     const of = hunkOldFrom(h);

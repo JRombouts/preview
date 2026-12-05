@@ -84,6 +84,8 @@ export function reviewSessions(review: ReviewRow): Promise<ReviewSessions> {
   const hit = sessCache.get(review.id);
   if (hit && Date.now() - hit.at < 2500) return hit.p;
   const p = (async () => {
+    // a codebase being explored: no session wrote it (none is linked, none gets its comments)
+    if (review.kind === "explore") return { branch: null, repo: null, linked: [], candidates: [] };
     const branch = await reviewBranch(review);
     const repo = await repoIdentity(review.repo_path);
     // PR worktrees are this tool's own checkouts: sessions started there are its agent jobs

@@ -21,7 +21,7 @@ import {
 } from "../store";
 import { api } from "../api";
 import type { Agent, Comment, Job, Thread } from "../types";
-import { gotoFile } from "../nav";
+import { gotoFile, nav } from "../nav";
 import {
   forSession,
   githubDraftOf,
@@ -418,6 +418,7 @@ export function ThreadView({ thread, compact = false, where: place }: { thread: 
     let settle = 0;
     const raf = requestAnimationFrame(() => {
       focusHandled = focus.nonce;
+      nav.pin = null; // this scroll is to the thread, not to a row: no snapping back
       box.current?.scrollIntoView({ block: "start" });
       // once more after the rows around it have been measured (a file that just loaded shifts it)
       settle = window.setTimeout(() => box.current?.isConnected && box.current.scrollIntoView({ block: "start" }), 250);
@@ -661,6 +662,8 @@ export function Composer({
   const [toGithub, setToGithub] = useState(!!github?.checked);
   const reviewMode = useReviewMode();
   const offerReview = (review ?? reviewMode) && !github;
+  // exploring a codebase: agents only read (the server enforces it), so there is nothing to allow
+  const exploring = useStore((s) => s.review?.kind === "explore");
   const [intoReview, setIntoReview] = useState(reviewDefault);
   const [busy, setBusy] = useState(false);
   const ta = useRef<HTMLTextAreaElement>(null);
@@ -730,7 +733,7 @@ export function Composer({
       />
       {mentions.menu}
       <div className="composer-foot">
-        {mentioned.length > 0 && mentioned.some((a) => a.canEdit) && (
+        {mentioned.length > 0 && mentioned.some((a) => a.canEdit) && !exploring && (
           <label className="small" title="When unchecked, agents only answer and never touch files">
             <input type="checkbox" checked={!readOnly} onChange={(e) => setReadOnly(!e.target.checked)} /> agents may edit files
           </label>

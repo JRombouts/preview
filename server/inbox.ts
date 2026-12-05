@@ -11,7 +11,7 @@
 import { realpathSync } from "node:fs";
 import { exec, q, q1 } from "./db.ts";
 import { gitFor } from "./git.ts";
-import { HttpError, getReview, listReviews, prStatus, type ReviewRow } from "./reviews.ts";
+import { HttpError, getReview, isExplore, listReviews, prStatus, type ReviewRow } from "./reviews.ts";
 import { peekReviewSessions, reviewBranch, reviewSessions } from "./provenance.ts";
 import { repoIdentity, sameRepo } from "./sessions.ts";
 import { reviewPrefs, setReviewPrefs } from "./authoring.ts";
@@ -51,6 +51,8 @@ export async function reviewsFor(cwd: string, session?: string | null, opts: { w
   const branch = repo ? (await gitFor(repo.top).tryRun(["rev-parse", "--abbrev-ref", "HEAD"]))?.trim() : null;
   for (const r0 of listReviews()) {
     const r = getReview(r0.id);
+    // a codebase being explored is no session's work
+    if (isExplore(r)) continue;
     const wd = real(r.workdir);
     if (dir === wd || dir.startsWith(wd + "/")) {
       out.push(r);

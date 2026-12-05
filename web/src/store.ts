@@ -196,7 +196,9 @@ export async function openReview(id: number) {
   });
   provQueue.length = 0;
   try {
-    const [{ review, revisions }, agents, templates] = await Promise.all([api.review(id), api.agents(), api.templates()]);
+    const [{ review, revisions }, agents] = await Promise.all([api.review(id), api.agents()]);
+    // what the agents are asked: about a change, or about a codebase being explored
+    const templates = await api.templates(review.kind);
     if (token !== loadToken) return;
     const rev = revisions[revisions.length - 1]?.seq ?? 1;
     const def = agents.find((a) => a.id === state.defaultAgent && a.available) ?? agents.find((a) => a.available) ?? agents[0];

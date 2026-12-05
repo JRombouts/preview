@@ -212,6 +212,8 @@ const COLUMNS: [table: string, column: string, def: string][] = [
   ["reviews", "description_draft", "text"],
   // who wrote the title as the pull request's title (null: the review's generated name)
   ["reviews", "title_by", "text"],
+  // 'review' (a change: base → head) or 'explore' (a whole codebase, to understand it; see explore.ts)
+  ["reviews", "kind", "text not null default 'review'"],
 ];
 
 export function getDb(): DB {

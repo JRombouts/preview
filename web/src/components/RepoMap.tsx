@@ -200,6 +200,7 @@ const kb = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round
 const fmt = (n: number) => n.toLocaleString("en-US");
 
 export function RepoMap() {
+  const explore = useStore((s) => s.review?.kind === "explore");
   const reviewId = useStore((s) => s.reviewId);
   const rev = useStore((s) => s.rev);
   const compare = useStore((s) => s.compare);
@@ -277,7 +278,8 @@ export function RepoMap() {
     setHover(null);
   };
   const setM = (m: Mode) => (setMode(m), savePref("mapMode", m));
-  const unit = mode === "changes" ? "lines changed" : "lines to review";
+  // exploring a codebase: the map shows its size, and what you have not read yet
+  const unit = mode === "changes" ? (explore ? "lines" : "lines changed") : explore ? "lines to read" : "lines to review";
 
   return (
     <div className="repomap">
@@ -297,11 +299,19 @@ export function RepoMap() {
         </span>
         <span className="spacer" />
         <span className="seg">
-          <button className={`mini ${mode === "changes" ? "on" : ""}`} onClick={() => setM("changes")} title="Colour by lines added + deleted">
-            Changes
+          <button
+            className={`mini ${mode === "changes" ? "on" : ""}`}
+            onClick={() => setM("changes")}
+            title={explore ? "Colour by size (lines)" : "Colour by lines added + deleted"}
+          >
+            {explore ? "Size" : "Changes"}
           </button>
-          <button className={`mini ${mode === "todo" ? "on" : ""}`} onClick={() => setM("todo")} title="Colour by lines you have not reviewed yet">
-            To review
+          <button
+            className={`mini ${mode === "todo" ? "on" : ""}`}
+            onClick={() => setM("todo")}
+            title={explore ? "Colour by lines you have not read yet" : "Colour by lines you have not reviewed yet"}
+          >
+            {explore ? "To read" : "To review"}
           </button>
         </span>
       </div>
@@ -341,13 +351,13 @@ export function RepoMap() {
         {h && hover && <MapTip c={h} file={h.n.kind === "file" ? byPath.get(h.n.path) : undefined} x={hover.x} y={hover.y} W={W} mode={mode} />}
       </div>
       <div className="map-legend small muted">
-        <span className="sw" style={{ background: "var(--map-cold)" }} /> unchanged
+        <span className="sw" style={{ background: "var(--map-cold)" }} /> {explore ? "empty" : "unchanged"}
         {tree.max > 0 ? (
           <>
             <span className="sw ramp" />1 → {fmt(tree.max)} {unit} (log)
           </>
         ) : (
-          <span>{mode === "todo" ? "· nothing left to review" : ""}</span>
+          <span>{mode === "todo" ? (explore ? "· nothing left to read" : "· nothing left to review") : ""}</span>
         )}
         <span className="spacer" />
         <span title={info.estimated ? `sizes of ${info.estimated} files are not available locally and were estimated` : undefined}>

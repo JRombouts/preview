@@ -1,7 +1,7 @@
 // The virtualised change-set view. Only rows near the viewport exist in the DOM, file details are fetched
 // as they approach the viewport, and syntax highlighting arrives asynchronously from a worker.
 
-import { Fragment, memo, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Row, estimateRow, fileRows } from "../rows";
 import { ensureDetails, getState, markFile, markSeen, setCompare, setState, useStore, explain, MarkTarget, provAt, openAttr, noteVisibleFiles } from "../store";
@@ -169,7 +169,7 @@ const LineRow = memo(function LineRow({ row, d, text, toks, cursor, selected }: 
   return (
     <div className={cls}>
       <StateBar m={m} kind={row.kind} />
-      <span className="ln">{row.kind !== "add" ? row.o : ""}</span>
+      <span className="ln lo">{row.kind !== "add" ? row.o : ""}</span>
       <span className="ln">{row.kind !== "del" ? row.n : ""}</span>
       <span className={`pv ${pv ? "on v-" + pv[1] : ""}`} style={pv ? ({ "--pc": attrColor(pv[0]) } as React.CSSProperties) : undefined} />
       <button
@@ -257,6 +257,7 @@ const FileHeader = memo(function FileHeader({
   const compare = useStore((s) => s.compare);
   const agent = useStore((s) => s.defaultAgent);
   const rev = useStore((s) => s.rev);
+  const explore = useStore((s) => s.review?.kind === "explore");
   const done = f.total > 0 && f.reviewed === f.total;
   const toggleCollapse = () => {
     const s = getState();
@@ -279,10 +280,14 @@ const FileHeader = memo(function FileHeader({
           f.path
         )}
       </span>
-      <span className="counts">
-        <span className="plus">+{compare !== null ? (f.interAdded ?? 0) : f.added}</span>{" "}
-        <span className="minus">−{compare !== null ? (f.interDeleted ?? 0) : f.deleted}</span>
-      </span>
+      {explore && compare === null ? (
+        <span className="counts muted">{f.submodule ? "submodule" : f.binary ? "" : `${f.added} lines`}</span>
+      ) : (
+        <span className="counts">
+          <span className="plus">+{compare !== null ? (f.interAdded ?? 0) : f.added}</span>{" "}
+          <span className="minus">−{compare !== null ? (f.interDeleted ?? 0) : f.deleted}</span>
+        </span>
+      )}
       {f.generated && <span className="tag">generated</span>}
       {f.wsOnly > 0 && (
         <span className="tag" title="lines that only changed whitespace">
@@ -311,7 +316,7 @@ const FileHeader = memo(function FileHeader({
       {isMarkdown(f.path) && !f.binary && <MdToggle />}
       <button
         className="mini"
-        title="Ask the default agent to explain this file's changes (e)"
+        title={explore ? "Ask the default agent to explain this file (e)" : "Ask the default agent to explain this file's changes (e)"}
         onClick={(e) => {
           e.stopPropagation();
           void explain("explain", agent, { path: f.path, side: null, lineStart: null, lineEnd: null });
@@ -323,13 +328,13 @@ const FileHeader = memo(function FileHeader({
       {compare === null && (
         <button
           className={`mini check ${done ? "on" : ""}`}
-          title="Mark whole file reviewed (Shift+R)"
+          title={explore ? "Mark the whole file read (Shift+R)" : "Mark whole file reviewed (Shift+R)"}
           onClick={(e) => {
             e.stopPropagation();
             void markFile(f.path);
           }}
         >
-          {done ? "✓ Reviewed" : "Mark reviewed"}
+          {done ? (explore ? "✓ Read" : "✓ Reviewed") : explore ? "Mark read" : "Mark reviewed"}
         </button>
       )}
     </div>
@@ -368,6 +373,7 @@ export function DiffView() {
   const compare = useStore((s) => s.compare);
   const filesLoading = useStore((s) => s.filesLoading);
   const mdRendered = useStore((s) => s.mdRendered);
+  const explore = useStore((s) => s.review?.kind === "explore");
   const [hv, bump] = useReducer((x: number) => x + 1, 0);
   useEffect(() => onHighlight(bump), []);
 
@@ -387,6 +393,7 @@ export function DiffView() {
         threads,
         composer,
         md: mdRendered,
+        explore,
       });
       fileStarts.push(rows.length);
       for (const b of fr.blocks) blockStarts.push(rows.length + b);
@@ -396,7 +403,7 @@ export function DiffView() {
     const index = new Map<string, number>();
     rows.forEach((r, i) => index.set(r.key, i));
     return { rows, blockStarts, fileStarts, index };
-  }, [files, details, blobs, threads, composer, collapsed, fullContext, expandedGaps, expandedForced, hideReviewed, mdRendered]);
+  }, [files, details, blobs, threads, composer, collapsed, fullContext, expandedGaps, expandedForced, hideReviewed, mdRendered, explore]);
 
   const fileByPath = useMemo(() => new Map(files.map((f) => [f.path, f])), [files]);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -412,7 +419,31 @@ export function DiffView() {
   nav.index = flat.index;
   nav.blockStarts = flat.blockStarts;
   nav.fileStarts = flat.fileStarts;
-  nav.scrollToIndex = (i, align = "auto") => virt.scrollToIndex(i, { align: align === "auto" ? "auto" : align });
+  nav.scrollToIndex = (i, align = "auto") => {
+    const key = flat.rows[i]?.key;
+    nav.pin = key ? { key, align, until: Date.now() + 8000 } : null;
+    virt.scrollToIndex(i, { align: align === "auto" ? "auto" : align });
+  };
+  // after a jump, keep the row in view while the rows around it load and change height
+  const total = virt.getTotalSize();
+  useLayoutEffect(() => {
+    const pin = nav.pin;
+    if (!pin) return;
+    if (Date.now() > pin.until) return void (nav.pin = null);
+    const i = flat.index.get(pin.key);
+    if (i !== undefined) virt.scrollToIndex(i, { align: pin.align });
+  }, [flat, total, virt]);
+  useEffect(() => {
+    // The reader scrolls, clicks or presses a key: the jump is over (a key that jumps again pins its own target
+    // after this). On the document, in the capture phase: when this runs, the diff itself may not be there yet (it
+    // shows an empty state while the files load), and listeners on it would then never be attached.
+    const mine = () => (nav.pin = null);
+    const events = ["wheel", "touchstart", "mousedown", "keydown"] as const;
+    for (const t of events) document.addEventListener(t, mine, { passive: true, capture: true });
+    return () => {
+      for (const t of events) document.removeEventListener(t, mine, { capture: true });
+    };
+  }, []);
   const items = virt.getVirtualItems();
   nav.visibleRange = () => {
     const el = scrollRef.current;
@@ -490,7 +521,7 @@ export function DiffView() {
   useEffect(() => {
     if (!scrollTo) return;
     const i = flat.index.get(scrollTo.key);
-    if (i !== undefined) virt.scrollToIndex(i, { align: scrollTo.align ?? "center" });
+    if (i !== undefined) nav.scrollToIndex(i, scrollTo.align ?? "center");
     // once per request: rows changing afterwards must not scroll again
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scrollTo]);
