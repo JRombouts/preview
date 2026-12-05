@@ -38,9 +38,9 @@ test("a tour: numbered or bulleted stops, a line or a range, any dash, notes ove
 });
 
 test("a stop's file: as written, or the one file in the change set it is the end of", () => {
-  const files = ["src/render/bsdf.cpp", "src/render/python/bsdf.cpp", "include/mitsuba/render/scene.h"];
-  assert.equal(resolveStop("src/render/bsdf.cpp", files), "src/render/bsdf.cpp");
-  assert.equal(resolveStop("render/scene.h", files), "include/mitsuba/render/scene.h");
-  assert.equal(resolveStop("bsdf.cpp", files), null, "ambiguous: two files end with it");
+  const files = ["src/shop/cart.cpp", "src/shop/python/cart.cpp", "include/acme/shop/store.h"];
+  assert.equal(resolveStop("src/shop/cart.cpp", files), "src/shop/cart.cpp");
+  assert.equal(resolveStop("shop/store.h", files), "include/acme/shop/store.h");
+  assert.equal(resolveStop("cart.cpp", files), null, "ambiguous: two files end with it");
   assert.equal(resolveStop("src/missing.cpp", files), null);
 });
