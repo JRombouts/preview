@@ -280,7 +280,10 @@ const BY_EXT: Record<string, string> = {
 const FAMILY_BY_EXT: Record<string, Family> = { lean: "lean", rb: "ruby", cs: "java", kt: "java", kts: "java", scala: "java", swift: "c", m: "c", mm: "c" };
 
 function langOf(p: string): { lang: Lang | null; family: Family } {
-  const ext = (p.split(".").pop() ?? "").toLowerCase();
+  // a template of a source file (global_config.py.j2, version.h.in): the language it makes. Its template tags parse
+  // as errors, where patterns take over.
+  const name = (p.split("/").pop() ?? "").replace(/\.(j2|jinja2?|in|tmpl|tpl|template|mako|erb)$/i, "");
+  const ext = (name.includes(".") ? (name.split(".").pop() ?? "") : "").toLowerCase();
   const lang = LANGS[BY_EXT[ext] ?? ""] ?? null;
   return { lang, family: lang?.family ?? FAMILY_BY_EXT[ext] ?? "other" };
 }

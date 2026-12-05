@@ -186,6 +186,8 @@ const FILES: Record<string, string[]> = {
     "}",
   ],
   "ruby/shop.rb": ["class Shop", "  def total", "    42", "  end", "end"],
+  // a template that makes a Python module (the module itself is generated, so not in the repository)
+  "templates/settings.py.j2": ["{% if debug %}", "DEBUG_LEVEL = 2", "{% else %}", "DEBUG_LEVEL = 0", "{% endif %}", "print(DEBUG_LEVEL)"],
 };
 
 /** "path:line kind what" for each, to compare at a glance. */
@@ -279,6 +281,17 @@ test("definitions and usages by language, nearest first, with comments and strin
     "java/Shop.java:6 declaration method",
   ]);
   assert.deepEqual(show(r.usages.filter((h) => h.path.startsWith("java/"))), ["java/Shop.java:17 call"]);
+
+  // a template of a Python file: read as Python (its {% %} tags as errors, where patterns decide)
+  r = await find("DEBUG_LEVEL");
+  assert.deepEqual(
+    r.definitions.map((h) => `${h.path}:${h.line} ${h.what}`),
+    ["templates/settings.py.j2:2 variable", "templates/settings.py.j2:4 variable"],
+  );
+  assert.deepEqual(
+    show(r.usages).map((u) => u.split(" ")[0]),
+    ["templates/settings.py.j2:6"],
+  );
 
   // Ruby (no grammar here): by pattern
   r = await find("total", "ruby/shop.rb");
