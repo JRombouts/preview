@@ -233,3 +233,68 @@ test("gap rows carry the scope of the change below them, minus what is still vis
   const rows2 = fileRows(entry("b.py"), detail("b.py", [{ oldStart: area, oldCount: 1, newStart: area, newCount: 1 }]), old2, lines, opts).rows;
   assert.deepEqual(gaps(rows2, lines)[0], [1, area - 4, ["class BoardCalibrator:"]]);
 });
+
+const HS = `module Shop.Cart where
+
+-- | A priced thing.
+class Priced a where
+  price :: a -> Double
+  price _ = 0 -- DEFAULT_PRICE
+
+instance Priced Line where
+  price l =
+    unitPrice (sku l) -- INSTANCE_BODY
+
+total :: Cart -> Double
+total (Cart ls) = go ls
+  where
+    go [] = 0
+    go (l : rest) =
+      price l + go rest -- HELPER_BODY
+
+classify x
+  | x > 100 = "big" -- GUARD
+  | otherwise = "small"
+
+data Size
+  = Small
+  | Large -- CONSTRUCTOR
+`;
+
+const LEAN = `namespace Shop
+
+/-- A line. -/
+structure Line where
+  sku : String -- FIELD
+
+section Totals
+
+def total (ls : List Line) : Nat :=
+  ls.foldl (fun t l => t + l.qty) 0 -- DEF_BODY
+
+@[simp] theorem total_nil : total [] = 0 := by
+  simp [total] -- PROOF
+
+end Totals
+
+instance : Inhabited Line where
+  default := ⟨"", 0⟩ -- INSTANCE
+
+end Shop
+
+def outside := 1 -- OUTSIDE
+`;
+
+test("Haskell: classes, instances, equations and their where-bound helpers, guards; Lean: inside its open namespaces and sections", () => {
+  assert.deepEqual(scope("Cart.hs", HS, "DEFAULT_PRICE"), ["class Priced a where"]);
+  assert.deepEqual(scope("Cart.hs", HS, "INSTANCE_BODY"), ["instance Priced Line where", "price l ="]);
+  assert.deepEqual(scope("Cart.hs", HS, "HELPER_BODY"), ["total (Cart ls) = go ls", "go (l : rest) ="]);
+  assert.deepEqual(scope("Cart.hs", HS, "GUARD"), ["classify x"]);
+  assert.deepEqual(scope("Cart.hs", HS, "CONSTRUCTOR"), ["data Size"]);
+
+  assert.deepEqual(scope("Shop.lean", LEAN, "FIELD"), ["namespace Shop", "structure Line where"]);
+  assert.deepEqual(scope("Shop.lean", LEAN, "DEF_BODY"), ["namespace Shop", "section Totals", "def total (ls : List Line) : Nat :="]);
+  assert.deepEqual(scope("Shop.lean", LEAN, "PROOF"), ["namespace Shop", "section Totals", "@[simp] theorem total_nil : total [] = 0 := by"]);
+  assert.deepEqual(scope("Shop.lean", LEAN, "INSTANCE"), ["namespace Shop", "instance : Inhabited Line where"]);
+  assert.deepEqual(scope("Shop.lean", LEAN, "OUTSIDE"), []);
+});
