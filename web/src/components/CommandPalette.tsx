@@ -4,7 +4,7 @@ import { api } from "../api";
 import type { SearchResult } from "../../../server/search";
 import { explain, getState, gotoRevision, setCompare, setDefaultAgent, setState, useStore } from "../store";
 import { actionTarget, gotoFile, openFile } from "../nav";
-import { goToHit, lookup } from "../symbols";
+import { goToHit, isName, lookup } from "../symbols";
 import type { SymbolHit } from "../../../server/symbols";
 
 interface Item {
@@ -286,7 +286,7 @@ export function CommandPalette() {
       .map((x) => x.it);
     const sp = palette.mode === "symbol" ? palette.symbol : undefined;
     const typed = q.trim();
-    if (sp && !sp.name && /^[A-Za-z_$][\w$]*$/.test(typed) && !sp.names?.includes(typed))
+    if (sp && !sp.name && isName(typed) && !sp.names?.includes(typed))
       // a name typed that isn't on the line: last, so Enter still takes the line's name it matches
       scored.push({
         id: "name:?",

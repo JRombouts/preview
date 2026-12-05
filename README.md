@@ -224,15 +224,17 @@ the page, or one of the names on the cursor line (pick it, or type another); Ctr
 definition too, and `g b` (or Ctrl+O) goes back. Names are looked up in the revision on screen: `git grep` finds where
 the name occurs, and [tree-sitter](https://tree-sitter.github.io/) tells definitions, declarations, calls, imports and
 other uses apart, and skips mentions in comments and strings (Python, C and C++, JavaScript and TypeScript, Go, Rust,
-Java; other languages by patterns for definition lines). It goes by name, not by type: a call to `item.price()` can't say
-which of the classes defining `price` it means, so it lists them, the file you are in first, then the change set.
+Java and Haskell; Lean 4 and other languages by patterns for definition lines: `def`, `theorem`, `structure`, …). It
+goes by name, not by type: a call to `item.price()` can't say which of the classes defining `price` it means, so it
+lists them, the file you are in first, then the change set. A Haskell function is listed once, at its first equation,
+with its type signature as a declaration.
 
-**Files outside the change.** A definition, a search match, a thread or a file from the file finder (`t`: once you type, it also
-lists the revision's other files) can be in a file the change doesn't touch. That file opens after the change set,
-read-only and at the revision on screen: all of it, as plain context, read in its definitions like an explored codebase
-(`j` / `k`), with `c` and `E` working as anywhere. Nothing in it counts toward your progress or can be marked
-reviewed. **Close** in its header puts it away. A comment on it in a GitHub review goes on the conversation, naming the
-file and quoting the lines, since GitHub only takes line comments on the pull request's own files.
+**Files outside the change.** A definition, a search match, a thread or a file from the file finder (`t`: once you
+type, it also lists the revision's other files) can be in a file the change doesn't touch. That file opens after the
+change set, read-only and at the revision on screen: all of it, as plain context, read in its definitions like an
+explored codebase (`j` / `k`), with `c` and `E` working as anywhere. Nothing in it counts toward your progress or can
+be marked reviewed. **Close** in its header puts it away. A comment on it in a GitHub review goes on the conversation,
+naming the file and quoting the lines, since GitHub only takes line comments on the pull request's own files.
 
 **Markdown, rendered.** Press `d` (or **Rendered** in a Markdown file's header) to read `.md` files as formatted
 documents instead of source; the choice is remembered. Each paragraph, heading, list, table or code block is one

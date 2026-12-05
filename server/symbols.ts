@@ -3,11 +3,13 @@
 // occurrence is: a definition, a declaration, a call, an import, another use, or a mention in a comment or a string.
 //
 // It goes by name, not by type: for `item->price(…)` it can't know which of the classes defining `price` is meant, so it
-// lists them all (the file you are in first). A language without a grammar here, and code its grammar can't make
-// sense of (C and C++ macros, mostly), fall back to patterns that recognise definition lines.
+// lists them all (the file you are in first). A language without a grammar here (Lean, Ruby, …), and code its
+// grammar can't make sense of (C and C++ macros, mostly), fall back to patterns that recognise definition lines.
+// The grammars come with @vscode/tree-sitter-wasm, except Haskell's: see server/grammars/README.md.
 
 import { createRequire } from "node:module";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Language, Node as SyntaxNode, Parser } from "@vscode/tree-sitter-wasm";
 import { blobAt } from "./changeset.ts";
 import { gitFor, LRU } from "./git.ts";
@@ -21,8 +23,8 @@ const MAX_PARSE_BYTES = 1_000_000;
 /** Parsing stops after this long; the remaining files are classified by patterns. */
 const PARSE_BUDGET_MS = 4000;
 
-/** What an occurrence of the name is. */
-type OccKind = "definition" | "declaration" | "call" | "use" | "import" | "text";
+/** What an occurrence of the name is ("same": a further equation of a Haskell function already listed). */
+type OccKind = "definition" | "declaration" | "call" | "use" | "import" | "text" | "same";
 
 export interface SymbolHit {
   path: string;
@@ -53,6 +55,8 @@ export interface SymbolResult {
 
 interface Lang {
   grammar: string;
+  /** the grammar is kept in server/grammars (not in @vscode/tree-sitter-wasm) */
+  vendored?: boolean;
   /** node type → what it defines; its name is its `name` field, else the end of its declarator chain */
   defs: Record<string, string>;
   /** node types that only declare (a prototype, an interface or abstract method) */
@@ -76,7 +80,7 @@ interface Lang {
   family: Family;
 }
 
-type Family = "c" | "py" | "js" | "go" | "rust" | "java" | "ruby" | "other";
+type Family = "c" | "py" | "js" | "go" | "rust" | "java" | "hs" | "lean" | "ruby" | "other";
 
 const JS: Omit<Lang, "grammar"> = {
   defs: {
@@ -193,6 +197,33 @@ const LANGS: Record<string, Lang> = {
     local: ["block"],
     family: "rust",
   },
+  haskell: {
+    grammar: "tree-sitter-haskell.wasm",
+    vendored: true,
+    defs: {
+      function: "function",
+      bind: "function",
+      data_type: "type",
+      newtype: "type",
+      type_synomym: "type",
+      type_family: "type",
+      data_family: "type",
+      class: "class",
+      data_constructor: "constructor",
+      gadt_constructor: "constructor",
+      field: "field",
+      pattern_synonym: "constructor",
+    },
+    // a type signature (in a class: a method's)
+    decls: { signature: "function" },
+    nameField: { data_constructor: "constructor" },
+    classes: ["class_declarations", "instance_declarations"],
+    calls: { apply: "function" },
+    imports: ["import"],
+    text: ["comment", "haddock", "string", "char", "pragma"],
+    local: [],
+    family: "hs",
+  },
   java: {
     grammar: "tree-sitter-java.wasm",
     defs: {
@@ -242,10 +273,11 @@ const BY_EXT: Record<string, string> = {
   go: "go",
   rs: "rust",
   java: "java",
+  hs: "haskell",
 };
 
 /** Families for patterns, for languages without a grammar here too. */
-const FAMILY_BY_EXT: Record<string, Family> = { rb: "ruby", cs: "java", kt: "java", kts: "java", scala: "java", swift: "c", m: "c", mm: "c" };
+const FAMILY_BY_EXT: Record<string, Family> = { lean: "lean", rb: "ruby", cs: "java", kt: "java", kts: "java", scala: "java", swift: "c", m: "c", mm: "c" };
 
 function langOf(p: string): { lang: Lang | null; family: Family } {
   const ext = (p.split(".").pop() ?? "").toLowerCase();
@@ -274,7 +306,9 @@ function parserFor(lang: Lang): Promise<Parser> {
   if (!p) {
     p = (async () => {
       const ts = await treeSitter();
-      const dir = path.dirname(createRequire(import.meta.url).resolve("@vscode/tree-sitter-wasm"));
+      const dir = lang.vendored
+        ? path.join(path.dirname(fileURLToPath(import.meta.url)), "grammars")
+        : path.dirname(createRequire(import.meta.url).resolve("@vscode/tree-sitter-wasm"));
       const language: Language = await ts.Language.load(path.join(dir, lang.grammar));
       const parser = new ts.Parser();
       parser.setLanguage(language);
@@ -313,7 +347,7 @@ interface Occ {
   approx?: boolean;
 }
 
-const RANK: Record<OccKind, number> = { definition: 0, declaration: 1, call: 2, use: 3, import: 4, text: 5 };
+const RANK: Record<OccKind, number> = { definition: 0, declaration: 1, call: 2, use: 3, import: 4, text: 5, same: 6 };
 
 /** The node a definition names: its `name` field, else the end of its declarator chain (C, C++, Java). */
 function nameOf(a: SyntaxNode, lang: Lang): { node: SyntaxNode | null; fn: boolean; qualified: boolean } {
@@ -339,6 +373,7 @@ function calleeOf(c: SyntaxNode | null): SyntaxNode | null {
       c.childForFieldName("field") ??
       c.childForFieldName("attribute") ??
       c.childForFieldName("name") ??
+      c.childForFieldName("id") ??
       c.childForFieldName("function");
     if (!next) return c;
     c = next;
@@ -381,6 +416,9 @@ function classifyNode(n: SyntaxNode, lang: Lang): Omit<Occ, "line"> | null {
         // (a class, struct or enum without a body is a forward declaration or a use, not its definition)
         if (/_specifier$/.test(t) && !a.childForFieldName("body")) return { kind: "use" };
         if (lang.topOnly?.includes(t) && isLocal(a, lang)) return { kind: "use" };
+        // a Haskell function defined by several equations: the first one is its definition
+        const prev = t === "function" ? a.previousNamedSibling : null;
+        if (prev?.type === "function" && nameOf(prev, lang).node?.text === n.text) return { kind: "same" };
         let what = decl ?? def;
         let kind: OccKind = decl ? "declaration" : "definition";
         // a function prototype (C, C++), a method without a body (Java)
@@ -399,6 +437,28 @@ function classifyNode(n: SyntaxNode, lang: Lang): Omit<Occ, "line"> | null {
 }
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** The characters of names, beyond \w: Haskell and Lean names can have primes (foldl'); Lean's end in ! or ? too. */
+const NAME_CHARS = { hs: "\\p{L}\\p{N}_'", lean: "\\p{L}\\p{N}_'!?", other: "\\p{L}\\p{N}_$" };
+
+/** Lean's declaration keywords, and what each defines. */
+const LEAN_WHAT: Record<string, string> = {
+  def: "function",
+  abbrev: "function",
+  theorem: "theorem",
+  lemma: "theorem",
+  instance: "instance",
+  structure: "class",
+  class: "class",
+  inductive: "type",
+  axiom: "axiom",
+  opaque: "constant",
+  macro: "macro",
+  syntax: "macro",
+  elab: "macro",
+  notation: "macro",
+  namespace: "namespace",
+};
 
 /** Definition lines by pattern: for languages without a grammar here, and code the grammar couldn't parse. */
 export function patternDef(text: string, name: string, family: Family): { kind: "definition" | "declaration"; what: string } | null {
@@ -446,6 +506,27 @@ export function patternDef(text: string, name: string, family: Family): { kind: 
     const m = new RegExp(`\\b(fn|struct|enum|union|trait|type|const|static|mod|macro_rules!)\\s+${N}\\b`).exec(text);
     return m ? { kind: t.endsWith(";") && m[1] === "fn" ? "declaration" : "definition", what: m[1] === "fn" ? "function" : m[1] } : null;
   }
+  if (family === "hs") {
+    const end = `(?![${NAME_CHARS.hs}])`;
+    const testU = (re: string) => new RegExp(re, "u").test(text);
+    if (testU(`^(data|newtype|type(\\s+family|\\s+instance)?|class)\\s+([^=]*=>\\s*)?${N}${end}`))
+      return { kind: "definition", what: text.startsWith("class") ? "class" : "type" };
+    if (testU(`^\\s*${N}\\s*::`)) return { kind: "declaration", what: /^\s/.test(text) ? "method" : "function" };
+    if (testU(`^${N}${end}[^=]*?(?<![=<>/:!|\\\\])=(?![=>])`)) return { kind: "definition", what: "function" };
+    if (testU(`^(data|newtype)\\b.*[=|]\\s*${N}${end}`)) return { kind: "definition", what: "constructor" };
+    return null;
+  }
+  if (family === "lean") {
+    const C = NAME_CHARS.lean;
+    // attributes and modifiers, then the keyword, then the name (possibly qualified: def List.sum)
+    const mods = "(?:@\\[[^\\]]*\\]\\s*)*(?:(?:private|protected|public|noncomputable|partial|unsafe|nonrec|scoped|local)\\s+)*";
+    const m = new RegExp(`^\\s*${mods}(${Object.keys(LEAN_WHAT).join("|")})\\s+(?:[${C}]+\\.)*${N}(?![${C}.])`, "u").exec(text);
+    if (m) return { kind: "definition", what: LEAN_WHAT[m[1]] };
+    // a constructor of an inductive type (a match arm has => on its line), a structure's field
+    if (new RegExp(`^\\s*\\|\\s*${N}(?![${C}])`, "u").test(text) && !text.includes("=>")) return { kind: "definition", what: "constructor" };
+    if (new RegExp(`^\\s+${N}\\s*:(?!=)`, "u").test(text)) return { kind: "definition", what: "field" };
+    return null;
+  }
   if (family === "ruby") {
     if (test(`^\\s*def\\s+(self\\.)?${N}\\b`)) return { kind: "definition", what: "method" };
     if (test(`^\\s*(class|module)\\s+${N}\\b`)) return { kind: "definition", what: "class" };
@@ -459,13 +540,70 @@ export function patternDef(text: string, name: string, family: Family): { kind: 
  * An occurrence by pattern alone: a mention after a comment marker, a definition line, a call, or a use. (`def`: the
  * line's definition by pattern, worked out once per line.)
  */
-function classifyByPattern(text: string, col: number, name: string, family: Family, def: () => ReturnType<typeof patternDef>): Omit<Occ, "line"> {
+function classifyByPattern(
+  text: string,
+  col: number,
+  name: string,
+  family: Family,
+  def: () => ReturnType<typeof patternDef>,
+  startsInComment = false,
+): Omit<Occ, "line"> {
   const before = text.slice(0, col);
-  const comment = family === "py" || family === "ruby" || family === "other" ? /#|\/\/|^\s*(\*|\/\*)/ : /\/\/|^\s*(\*|\/\*)/;
-  if (comment.test(before)) return { kind: "text", approx: true };
+  if (family === "hs" || family === "lean") {
+    if (inCommentOrString(before, family, startsInComment)) return { kind: "text", approx: true };
+  } else {
+    const comment = family === "py" || family === "ruby" || family === "other" ? /#|\/\/|^\s*(\*|\/\*)/ : /\/\/|^\s*(\*|\/\*)/;
+    if (comment.test(before)) return { kind: "text", approx: true };
+  }
   const d = def();
   if (d) return { ...d, approx: true };
   return { kind: /^\s*\(/.test(text.slice(col + name.length, col + name.length + 20)) ? "call" : "use", approx: true };
+}
+
+const BLOCK: Record<"hs" | "lean", [string, string]> = { hs: ["{-", "-}"], lean: ["/-", "-/"] };
+
+/**
+ * Whether the end of `before` is inside a comment (`--`, or a block comment: they nest) or a string (but not in the
+ * {…} of a Lean s!"…" string: that is code).
+ */
+function inCommentOrString(before: string, family: "hs" | "lean", startsInComment: boolean): boolean {
+  const [open, close] = BLOCK[family];
+  let depth = startsInComment ? 1 : 0;
+  let quoted = false;
+  let interpolated = false;
+  let braces = 0;
+  for (let k = 0; k < before.length; k++) {
+    const c = before[k];
+    if (quoted && braces) {
+      if (c === "{") braces++;
+      else if (c === "}") braces--;
+    } else if (quoted) {
+      if (c === "\\") k++;
+      else if (c === '"') quoted = false;
+      else if (interpolated && c === "{") braces = 1;
+    } else if (depth === 0 && before.startsWith("--", k)) return true;
+    else if (before.startsWith(open, k)) [depth, k] = [depth + 1, k + 1];
+    else if (depth > 0 && before.startsWith(close, k)) [depth, k] = [depth - 1, k + 1];
+    else if (depth === 0 && c === '"') [quoted, interpolated] = [true, family === "lean" && /[smf]!$/.test(before.slice(0, k))];
+  }
+  return depth > 0 || (quoted && !braces);
+}
+
+/** For each line (1-based) of a Haskell or Lean file: whether it starts inside a block comment. */
+function blockCommentStarts(src: string, family: "hs" | "lean"): Uint8Array {
+  const [open, close] = BLOCK[family];
+  const lines = src.split("\n");
+  const inside = new Uint8Array(lines.length + 2);
+  let depth = 0;
+  lines.forEach((l, i) => {
+    inside[i + 1] = depth > 0 ? 1 : 0;
+    for (let k = 0; k < l.length - 1; k++) {
+      if (depth === 0 && l.startsWith("--", k)) break;
+      if (l.startsWith(open, k)) [depth, k] = [depth + 1, k + 1];
+      else if (depth > 0 && l.startsWith(close, k)) [depth, k] = [depth - 1, k + 1];
+    }
+  });
+  return inside;
 }
 
 /** Longer lines (minified code, data) are not looked into: an occurrence there is a use. */
@@ -483,12 +621,18 @@ async function occurrencesIn(review: ReviewRow, revTree: string, p: string, name
   const hit = sha ? occCache.get(key) : undefined;
   if (hit) return hit;
   const { lang, family } = langOf(p);
-  const re = new RegExp(`(?<![\\w$])${esc(name)}(?![\\w$])`, "g");
-  // (no tree for a file whose lines with the name are all too long to look into: minified code)
-  let src = parse && lang && sha && [...lines.values()].some((t) => t.length <= MAX_LINE) ? await git.blobText(sha) : null;
+  // whole names only: not part of a longer one (Haskell and Lean names have primes; a Lean name can end in ! or ?)
+  const layout = family === "hs" || family === "lean" ? family : null;
+  const before = layout ? NAME_CHARS.hs : NAME_CHARS.other;
+  const after = layout ? NAME_CHARS[layout] : NAME_CHARS.other;
+  const re = new RegExp(`(?<![${before}])${esc(name)}(?![${after}])`, "gu");
+  // (no tree for a file whose lines with the name are all too long to look into: minified code; Lean and Haskell
+  // without a tree still need the text, for their block comments)
+  let src = ((parse && lang) || layout) && sha && [...lines.values()].some((t) => t.length <= MAX_LINE) ? await git.blobText(sha) : null;
   if (src && src.length > MAX_PARSE_BYTES) src = null;
-  const parser = src && lang ? await parserFor(lang) : null;
+  const parser = src && lang && parse ? await parserFor(lang) : null;
   const tree = parser && src ? parser.parse(lang!.family === "c" ? blankMacros(src, name) : src) : null;
+  const commentStarts = layout && src && !tree ? blockCommentStarts(src, layout) : null;
   const out: Occ[] = [];
   try {
     for (const [line, text] of lines) {
@@ -504,14 +648,14 @@ async function occurrencesIn(review: ReviewRow, revTree: string, p: string, name
         if (++seen > MAX_PER_LINE) break;
         let o: Omit<Occ, "line"> | null = null;
         if (tree && lang) {
-          // (tree-sitter's columns are bytes)
+          // (tree-sitter's columns are bytes; the whole name, so a name starting a node isn't taken for its parent)
           const column = Buffer.byteLength(text.slice(0, m.index));
-          const node = tree.rootNode.descendantForPosition({ row: line - 1, column });
+          const node = tree.rootNode.descendantForPosition({ row: line - 1, column }, { row: line - 1, column: column + Buffer.byteLength(name) });
           if (node && node.startPosition.row === line - 1 && node.text === name) o = classifyNode(node, lang);
           else if (node) o = classifyNode(node, lang)?.kind === "text" ? { kind: "text" } : null;
           // the tree can't tell (an error around it): patterns decide
           if (!o) o = classifyByPattern(text, m.index, name, family, lineDef);
-        } else o = classifyByPattern(text, m.index, name, family, lineDef);
+        } else o = classifyByPattern(text, m.index, name, family, lineDef, !!commentStarts?.[line]);
         // `class SHOP_EXPORT Cart`: a word after the "class name" means that one was a macro, not the class
         if (
           family === "c" &&
@@ -534,12 +678,13 @@ async function occurrencesIn(review: ReviewRow, revTree: string, p: string, name
 // ---- the lookup ---------------------------------------------------------------------------------------------------
 
 /** Definitions of a type come first (a class before an alias of it), then functions and methods, then the rest. */
-const ORDER: Record<string, number> = { class: 0, struct: 0, trait: 0, type: 1, namespace: 1, module: 1, function: 2, method: 2 };
+const ORDER: Record<string, number> = { class: 0, struct: 0, trait: 0, type: 1, namespace: 1, module: 1, function: 2, method: 2, theorem: 2 };
 const order = (h: SymbolHit) => ORDER[h.what ?? ""] ?? 3;
 
 export async function findSymbol(review: ReviewRow, seq: number | null, name: string, opts: { from?: string } = {}): Promise<SymbolResult> {
   const n = name.trim();
-  if (!/^[A-Za-z_$][\w$]{0,99}$/.test(n)) throw new HttpError(400, "Not a name: letters, digits and underscores, not starting with a digit.");
+  // (letters in any script, digits, _ and $; Haskell and Lean primes; a Lean name's final ! or ?)
+  if (!/^[\p{L}_$][\p{L}\p{N}_$']{0,99}[!?]?$/u.test(n)) throw new HttpError(400, "Not a name: letters, digits and underscores, not starting with a digit.");
   const rev = revision(review.id, seq);
   const inChange = new Set((await changeSetFor(review, rev)).files.map((f) => f.path));
   // case-sensitive, whole words, text files only
@@ -563,6 +708,7 @@ export async function findSymbol(review: ReviewRow, seq: number | null, name: st
         mentions++;
         continue;
       }
+      if (o.kind === "same") continue;
       const text = ls.get(o.line) ?? "";
       hits.push({
         path: p,

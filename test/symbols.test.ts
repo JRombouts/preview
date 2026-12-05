@@ -321,3 +321,133 @@ test("macros blanked out in place; definition lines by pattern; the names on a l
   assert.deepEqual(W.namesOn('#define SHOP_EXPORT __attribute__((visibility("default")))'), ["SHOP_EXPORT", "__attribute__", "visibility"]);
   assert.deepEqual(W.namesOn("  return this.lines.reduce((t, l) => t + 1, 0); // sum"), ["lines", "reduce", "t", "l"]);
 });
+
+const HASKELL = [
+  "{-# LANGUAGE LambdaCase #-}",
+  "module Shop.Cart (Cart (..), total, Line (..)) where",
+  "",
+  "import qualified Data.Map as Map",
+  "import Shop.Prices (unitPrice)",
+  "",
+  "-- | A line of the cart.",
+  "data Line = Line { sku :: String, qty :: Int }",
+  "  deriving (Show)",
+  "",
+  "newtype Cart = Cart [Line]",
+  "",
+  "type Price = Double",
+  "",
+  "class Priced a where",
+  "  price :: a -> Price",
+  "",
+  "instance Priced Line where",
+  "  price l = unitPrice (sku l) * fromIntegral (qty l)",
+  "",
+  "-- | The total (of every line).",
+  "total :: Cart -> Price",
+  "total (Cart []) = 0",
+  "total (Cart ls) = go ls",
+  "  where",
+  "    go = sum . map price",
+  "",
+  "{- total, in a block comment",
+  "   total -}",
+  'report c = "total: " ++ show (total c) ++ show (Map.lookup c Map.empty)',
+  "",
+  "step x = x",
+  "step' x = step x",
+];
+
+const LEAN = [
+  "/-! # The shop",
+  "",
+  "`total` of a cart, with a `Line` per item. -/",
+  "",
+  "namespace Shop",
+  "",
+  "/-- A line of the cart: an item and how many. -/",
+  "structure Line where",
+  "  sku : String",
+  "  qty : Nat",
+  "  deriving Repr",
+  "",
+  "inductive Size where",
+  "  | small",
+  "  | large",
+  "",
+  "/-- The total of the lines (`total` in the docs). -/",
+  "def total (ls : List Line) : Nat :=",
+  "  ls.foldl (fun t l => t + l.qty) 0",
+  "",
+  "@[simp] theorem total_nil : total [] = 0 := rfl",
+  "",
+  "def Line.double (l : Line) : Line := { l with qty := 2 * l.qty }",
+  "",
+  "def size! (n : Nat) : Size :=",
+  "  match n with",
+  "  | 0 => .small",
+  "  | _ => .large",
+  "",
+  'def report (ls : List Line) : String := s!"total: {total ls}"',
+  "",
+  "end Shop",
+];
+
+test("Haskell (its grammar kept in server/grammars) and Lean 4 (by patterns): definitions, signatures, equations, comments", async () => {
+  const dir = path.join(tmp, "functional");
+  git(tmp, "init", "-q", "-b", "main", dir);
+  mkdirSync(path.join(dir, "hs"));
+  mkdirSync(path.join(dir, "lean"));
+  writeFileSync(path.join(dir, "hs/Cart.hs"), HASKELL.join("\n") + "\n");
+  writeFileSync(path.join(dir, "lean/Shop.lean"), LEAN.join("\n") + "\n");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "symbols: Haskell and Lean");
+  git(dir, "checkout", "-q", "-b", "feature");
+  writeFileSync(path.join(dir, "README"), "A shop.\n");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "a readme");
+  const review = await R.createReview({ repoPath: dir, base: "main" });
+  const find = (name: string, from?: string) => S.findSymbol(review, null, name, { from });
+  const only = (dirName: string) => (h: { path: string }) => h.path.startsWith(dirName + "/");
+
+  // Haskell: the first equation is the definition (the others aren't listed), the type signature a declaration;
+  // a call; mentions in a Haddock comment, a block comment and a string
+  let r = await find("total", "hs/Cart.hs");
+  assert.deepEqual(show(r.definitions.filter(only("hs"))), ["hs/Cart.hs:23 definition function", "hs/Cart.hs:22 declaration function"]);
+  assert.deepEqual(show(r.usages.filter(only("hs"))), ["hs/Cart.hs:2 use", "hs/Cart.hs:30 call"]);
+  // a class method: declared in the class, defined in an instance, passed to map
+  r = await find("price");
+  assert.deepEqual(show(r.definitions), ["hs/Cart.hs:19 definition method", "hs/Cart.hs:16 declaration method"]);
+  assert.deepEqual(show(r.usages), ["hs/Cart.hs:26 use"]);
+  // types, classes, record fields, a where-bound helper, an import, a qualified call
+  assert.deepEqual(show((await find("Priced")).definitions), ["hs/Cart.hs:15 definition class"]);
+  assert.deepEqual(show((await find("Price")).definitions), ["hs/Cart.hs:13 definition type"]);
+  assert.deepEqual(show((await find("sku")).definitions.filter(only("hs"))), ["hs/Cart.hs:8 definition field"]);
+  assert.deepEqual(show((await find("go")).definitions), ["hs/Cart.hs:26 definition function"]);
+  r = await find("unitPrice");
+  assert.deepEqual([show(r.definitions), show(r.usages)], [[], ["hs/Cart.hs:5 import", "hs/Cart.hs:19 call"]]);
+  assert.deepEqual(show((await find("lookup")).usages), ["hs/Cart.hs:30 call"]);
+  // a prime makes another name
+  r = await find("step");
+  assert.deepEqual([show(r.definitions), show(r.usages)], [["hs/Cart.hs:32 definition function"], ["hs/Cart.hs:33 call"]]);
+  assert.deepEqual(show((await find("step'")).definitions), ["hs/Cart.hs:33 definition function"]);
+
+  // Lean: def, theorem (and not total_nil for total), structure and its fields, an inductive and its constructors,
+  // a qualified definition, a name ending in !; doc comments and strings mention, s!"{…}" is code
+  r = await find("total", "lean/Shop.lean");
+  assert.deepEqual(show(r.definitions.filter(only("lean"))), ["lean/Shop.lean:18 definition function ~"]);
+  assert.deepEqual(show(r.usages.filter(only("lean"))), ["lean/Shop.lean:21 use ~", "lean/Shop.lean:30 use ~"]);
+  assert.deepEqual(show((await find("total_nil")).definitions), ["lean/Shop.lean:21 definition theorem ~"]);
+  r = await find("Line", "lean/Shop.lean");
+  assert.deepEqual(show(r.definitions.filter(only("lean"))), ["lean/Shop.lean:8 definition class ~"]);
+  assert.deepEqual(show((await find("double")).definitions), ["lean/Shop.lean:23 definition function ~"]);
+  assert.deepEqual(show((await find("qty")).definitions.filter(only("lean"))), ["lean/Shop.lean:10 definition field ~"]);
+  assert.deepEqual(show((await find("small")).definitions), ["lean/Shop.lean:14 definition constructor ~"]);
+  assert.deepEqual(show((await find("small")).usages), ["lean/Shop.lean:27 use ~"]);
+  assert.deepEqual(show((await find("size!")).definitions), ["lean/Shop.lean:25 definition function ~"]);
+  assert.deepEqual(show((await find("Shop")).definitions.filter(only("lean"))), ["lean/Shop.lean:5 definition namespace ~"]);
+
+  // the names on a line, as each language writes them
+  assert.deepEqual(W.namesOn("step' x = foldl' f 'a' xs -- fold", "hs/Cart.hs"), ["step'", "x", "foldl'", "f", "xs"]);
+  assert.deepEqual(W.namesOn('def size! (n : Nat) : Size := s!"{n}" -- big', "lean/Shop.lean"), ["size!", "n", "Nat", "Size"]);
+});

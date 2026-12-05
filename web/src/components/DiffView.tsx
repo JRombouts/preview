@@ -619,7 +619,7 @@ export function DiffView() {
       return;
     }
     // Ctrl/⌘-click on a name: its definition
-    const name = r.t === "line" && (e.metaKey || e.ctrlKey) ? nameAt(e.clientX, e.clientY) : null;
+    const name = r.t === "line" && (e.metaKey || e.ctrlKey) ? nameAt(e.clientX, e.clientY, r.path) : null;
     if (name) {
       e.preventDefault();
       setCursor(i, { scroll: false });
