@@ -147,7 +147,7 @@ export const commands: Command[] = [
   },
   {
     id: "definition",
-    title: "Go to the definition of a name (the selection, or one on the line)",
+    title: "Go to definition (of the selection, or a name on the line)",
     section: "Navigate",
     keys: ["g d"],
     run: () => startSymbol("def"),
@@ -155,7 +155,7 @@ export const commands: Command[] = [
   },
   {
     id: "usages",
-    title: "Find the usages of a name (the selection, or one on the line)",
+    title: "Find usages (of the selection, or a name on the line)",
     section: "Navigate",
     keys: ["g r"],
     run: () => startSymbol("uses"),
@@ -163,7 +163,7 @@ export const commands: Command[] = [
   },
   {
     id: "jump-back",
-    title: "Back to where you were before going to a definition or a usage",
+    title: "Back from a definition or usage",
     section: "Navigate",
     keys: ["g b", "Ctrl+o"],
     run: () => jumpBack(),
