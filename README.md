@@ -135,7 +135,7 @@ say which request produced each line.
 | `⇧R` | toggle the whole file reviewed |
 | `u` / `⇧U` | next / previous change that still needs review |
 | `h` | focus mode: hide everything you've already reviewed |
-| `n` / `p` | next / previous file · `t` or `⌘P` go to file · `z` center the cursor line |
+| `n` / `p` | next / previous file · `t` or `⌘P` go to file (any file of the revision) · `z` center the cursor line |
 | `/` | search the code (smart case; `/…/` for a regular expression) |
 | `m` / `⇧M` | next / previous thread that needs you: to decide, your session's answers to check, GitHub replies to post (`⇧N` / `⇧P`: every thread) |
 | `c` | comment · `a` ask the default agent · `e` explain / diagram / benchmark · `⇧E` explain the whole change |
@@ -215,8 +215,15 @@ on GitHub is marked, so it doesn't go out as a second reply.
 **Search.** `/` searches the code of the revision on screen (`git grep` on its tree, not whatever your checkout holds
 now). It finds fixed strings, case-insensitively unless you type a capital; wrap the query in slashes (`/^def \w+/`)
 for a regular expression. Matches are grouped by file, and Enter goes to the line, opening collapsed unchanged lines
-if it is in one. Matches in files outside the change set are listed last, for reference. Text selected on the page
-is the starting query.
+if it is in one. Matches in files outside the change set are listed last; Enter opens that file. Text selected on the
+page is the starting query.
+
+**Files outside the change.** A search match, a thread or a file from the file finder (`t`: once you type, it also
+lists the revision's other files) can be in a file the change doesn't touch. That file opens after the change set,
+read-only and at the revision on screen: all of it, as plain context, read in its definitions like an explored codebase
+(`j` / `k`), with `c` and `E` working as anywhere. Nothing in it counts toward your progress or can be marked
+reviewed. **Close** in its header puts it away. A comment on it in a GitHub review goes on the conversation, naming the
+file and quoting the lines, since GitHub only takes line comments on the pull request's own files.
 
 **Markdown, rendered.** Press `d` (or **Rendered** in a Markdown file's header) to read `.md` files as formatted
 documents instead of source; the choice is remembered. Each paragraph, heading, list, table or code block is one

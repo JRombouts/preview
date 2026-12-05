@@ -60,6 +60,10 @@ export const api = {
       progress: { total: number; reviewed: number; fresh: number };
     }>("GET", `/api/reviews/${id}/files?${qs(o)}`),
   details: (id: number, o: { rev: number; ws: boolean; compare: number | null; paths: string[] }) => req<FileDetail[]>("POST", `/api/reviews/${id}/details`, o),
+  /** files of the revision outside the change set, to read */
+  open: (id: number, o: { rev: number; paths: string[] }) => req<FileDetail[]>("POST", `/api/reviews/${id}/open`, o),
+  /** every file of the revision (for the file finder) */
+  tree: (id: number, rev: number) => req<{ paths: string[]; truncated: boolean }>("GET", `/api/reviews/${id}/tree?rev=${rev}`),
   marks: (
     id: number,
     o: {

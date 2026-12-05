@@ -159,7 +159,12 @@ function build(f: FileEntry, d: FileDetail | undefined, oldLines: string[] | und
   const OL = oldLines ?? [];
   const NL = newLines ?? [];
   pushFileLevelThreads();
-  if (!d.hunks.length && !d.ghosts.length) {
+  if (f.opened && d.opened?.note) {
+    rows.push({ t: "note", key: `${p}|note`, path: p, text: d.opened.note });
+    rows.push({ t: "end", key: `${p}|end`, path: p });
+    return { rows, blocks };
+  }
+  if (!f.opened && !d.hunks.length && !d.ghosts.length) {
     rows.push({
       t: "note",
       key: `${p}|note`,
@@ -176,7 +181,7 @@ function build(f: FileEntry, d: FileDetail | undefined, oldLines: string[] | und
     return { rows, blocks };
   }
 
-  if (o.md && isMarkdown(p)) {
+  if (o.md && isMarkdown(p) && !f.opened) {
     const md = cachedMdRows(p, OL, NL, d.hunks);
     if (md) return buildMd(p, md, fileThreads, o, rows, blocks);
     rows.push({ t: "note", key: `${p}|mdnote`, path: p, text: "This file can't be shown rendered block by block, so it is shown as source." });
@@ -198,6 +203,21 @@ function build(f: FileEntry, d: FileDetail | undefined, oldLines: string[] | und
     let a = ghostsAfter.get(g.after);
     if (!a) ghostsAfter.set(g.after, (a = []));
     a.push(g);
+  }
+
+  if (f.opened) {
+    // a file outside the change set, opened to read: all of it, in its definitions like an explored file (j / k, c and E
+    // work on one), as context: nothing in it is part of the change, so nothing to mark
+    readingBlocks(NL, p).forEach(([a, b], bi) => {
+      blocks.push(rows.length);
+      for (let n = a; n <= b; n++) {
+        rows.push({ t: "line", key: lineKey(p, "ctx", n, n), path: p, kind: "ctx", o: n, n, block: bi });
+        for (const t of threadsAt.get(`n|${n}`) ?? []) rows.push({ t: "thread", key: `${p}|thread|${t.id}`, path: p, threadId: t.id });
+        if (composerKey === `n|${n}`) rows.push({ t: "composer", key: `${p}|composer`, path: p });
+      }
+    });
+    rows.push({ t: "end", key: `${p}|end`, path: p });
+    return { rows, blocks };
   }
 
   // Which hunks are fully reviewed (for the "unreviewed only" focus mode)? Exploring, a new file is read in its

@@ -41,6 +41,8 @@ export interface State {
   moveBlocks: number;
   dropped: { path: string }[];
   details: Map<string, FileDetail>;
+  /** files of the revision outside the change set the reviewer opened (shown after it, read-only), in that order */
+  opened: string[];
   blobs: Map<string, string[]>;
   threads: Thread[];
   jobs: Map<number, Job>;
@@ -99,6 +101,7 @@ const initial: State = {
   moveBlocks: 0,
   dropped: [],
   details: new Map(),
+  opened: [],
   blobs: new Map(),
   threads: [],
   jobs: new Map(),
@@ -387,7 +390,15 @@ async function pump() {
       const token = loadToken;
       const key = `${s.rev}|${s.ws}|${s.compare}`;
       try {
-        const ds = await api.details(s.reviewId!, { rev: s.rev, ws: s.ws, compare: s.compare, paths: batch });
+        // a file outside the change set (opened to read) comes from the revision's tree, not from the change set
+        const inChange = new Set(s.files.map((f) => f.path));
+        const [changed, other] = [batch.filter((p) => inChange.has(p)), batch.filter((p) => !inChange.has(p))];
+        const ds = (
+          await Promise.all([
+            changed.length ? api.details(s.reviewId!, { rev: s.rev, ws: s.ws, compare: s.compare, paths: changed }) : [],
+            other.length ? api.open(s.reviewId!, { rev: s.rev, paths: other }) : [],
+          ])
+        ).flat();
         // Fetch file contents (immutable, cached by blob sha) before publishing so rows render in one go.
         // (not binary ones: they have no text, and images are shown from their own URLs)
         await Promise.all(ds.flatMap((d) => (d.binary ? [] : [d.oldBlob, d.newBlob]).filter(Boolean).map((sha) => loadBlob(sha!))));
@@ -522,6 +533,11 @@ export async function markFile(path: string, value?: boolean) {
     return;
   }
   const f = s.files.find((x) => x.path === path);
+  if (!f && s.files.length) {
+    // a file opened to read, outside the change set
+    toast("This file is not part of the change: there is nothing in it to review.", "info");
+    return;
+  }
   const v = value ?? !(f && f.total > 0 && f.reviewed === f.total);
   lastLocalMark = Date.now();
   const d = s.details.get(path);

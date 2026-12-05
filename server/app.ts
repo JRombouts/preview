@@ -40,6 +40,7 @@ import { checkReply } from "./ghcomments.ts";
 import { REVIEW_EVENTS, editPending, githubReviewPlan, setPending, submitGithubReview, type ReviewEvent } from "./ghreview.ts";
 import { githubUsers } from "./ghusers.ts";
 import { searchCode } from "./search.ts";
+import { openFiles, revisionFiles } from "./tree.ts";
 import { provenanceFor, reviewPrefs, sessionsDTO, setReviewPrefs, setSessionState, turnDetail } from "./authoring.ts";
 import { invalidateReviewSessions } from "./provenance.ts";
 import { repoMap } from "./repomap.ts";
@@ -209,6 +210,13 @@ export function createApp(opts: AppOptions = {}) {
   app.get("/api/reviews/:id/search", async (c) => {
     const r = getReview(Number(c.req.param("id")));
     return c.json(await searchCode(r, num(c.req.query("rev")), c.req.query("q") ?? "", { regex: bool(c.req.query("re")) }));
+  });
+  // the rest of the revision's code: every file in it (for the file finder), and any of them to read
+  app.get("/api/reviews/:id/tree", async (c) => c.json(await revisionFiles(getReview(Number(c.req.param("id"))), num(c.req.query("rev")))));
+  app.post("/api/reviews/:id/open", async (c) => {
+    const r = getReview(Number(c.req.param("id")));
+    const b = await c.req.json();
+    return c.json(await openFiles(r, b.rev ?? null, Array.isArray(b.paths) ? b.paths : []));
   });
   app.get("/api/reviews/:id/files", async (c) => {
     const r = getReview(Number(c.req.param("id")));

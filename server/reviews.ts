@@ -1058,8 +1058,12 @@ export async function createThread(
   if (input.path) {
     const cs = await changeSetFor(review, rev);
     const f = cs.byPath.get(input.path);
-    if (!f) throw new HttpError(400, `file ${input.path} is not part of r${rev.seq}`);
-    blob = (input.side === "base" ? f.oldBlob : f.newBlob) ?? null;
+    if (f) blob = (input.side === "base" ? f.oldBlob : f.newBlob) ?? null;
+    else {
+      // a file outside the change set, opened to read: its version at this revision
+      blob = input.side === "base" ? null : await blobAt(gitFor(review.workdir), rev.head_tree, input.path);
+      if (!blob) throw new HttpError(400, `file ${input.path} is not part of r${rev.seq}`);
+    }
     if (blob && input.lineStart) {
       const lines = splitLines(await gitFor(review.workdir).blobText(blob));
       excerpt = lines.slice(input.lineStart - 1, input.lineEnd ?? input.lineStart).join("\n");
@@ -1164,7 +1168,8 @@ export async function threadsFor(review: ReviewRow, seq: number | null): Promise
       const tRev = ctx.bySeq.get(t.rev_seq);
       const p = tRev ? await pathAt(ctx, tRev, rev, t.path) : t.path;
       const f = cs.byPath.get(p);
-      const curBlob = f ? (t.side === "base" ? f.oldBlob : f.newBlob) : null;
+      // (a thread on a file outside the change set: that file as it is in this revision)
+      const curBlob = f ? (t.side === "base" ? f.oldBlob : f.newBlob) : t.side === "base" ? null : await blobAt(ctx.git, rev.head_tree, p);
       if (curBlob) {
         const map = await mapNewToOld(ctx.git, t.blob, curBlob);
         let end = 0;

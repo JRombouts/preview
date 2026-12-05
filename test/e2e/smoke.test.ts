@@ -34,6 +34,7 @@ const CART = [
   "        return sum(prices[s] * q for s, q in self.items)",
   "",
 ];
+const PRICES = ['PRICES = {"apple": 0.5, "pear": 0.75}', "", "", "def unit_price(sku):", "    return PRICES[sku]", ""];
 const GUIDE = ["# Checkout", "", "Customers pay the total of their cart.", "", "## Refunds", "", "Refunds go back to the card.", ""];
 
 let server: ChildProcess | null = null;
@@ -44,7 +45,7 @@ let headSha = "";
 let work = "";
 const ghLog = path.join(tmp, "gh.log");
 
-/** The pull request: main has the cart and a guide; the PR adds a discount and a paragraph about codes. */
+/** The pull request: main has the cart, its prices and a guide; the PR adds a discount and a paragraph about codes. */
 function makeRepos() {
   const upstream = path.join(tmp, "upstream.git");
   const work = path.join(tmp, "shop");
@@ -54,6 +55,7 @@ function makeRepos() {
   git(work, "init", "-q", "-b", "main");
   writeFileSync(path.join(work, "src/cart.py"), CART.join("\n"));
   writeFileSync(path.join(work, "docs/guide.md"), GUIDE.join("\n"));
+  writeFileSync(path.join(work, "src/prices.py"), PRICES.join("\n"));
   git(work, "add", "-A");
   git(work, "commit", "-q", "-m", "e2e: cart and guide");
   // github.com/acme/shop is the local upstream (git's own redirection: nothing goes to GitHub)
@@ -231,7 +233,7 @@ const posts = () =>
     .filter((c) => c.args.slice(0, 3).join(" ") === "api -X POST");
 
 test(
-  "a colleague's pull request: their comment is there; a comment with an @mention goes into the review; search finds code; Markdown renders; the review is submitted",
+  "a colleague's pull request: their comment is there; a comment with an @mention goes into the review; search finds code, also outside the change; Markdown renders; the review is submitted",
   { timeout: 120_000 },
   async () => {
     const { page, errors } = await open();
@@ -268,6 +270,27 @@ test(
     assert.equal(((await page.locator(".palette .psection").first().textContent()) ?? "").trim(), "src/cart.py");
     await search.press("Enter");
     await page.locator(".line.cursor", { hasText: "gross =" }).waitFor();
+    // a match outside the change set opens its file to read (after the change set); Close puts it away
+    await page.keyboard.press("/");
+    await search.pressSequentially("unit_price");
+    await page.locator(".palette .psection", { hasText: "src/prices.py · not in this change" }).waitFor();
+    await search.press("Enter");
+    await page.locator(".line.cursor", { hasText: "def unit_price" }).waitFor();
+    const opened = page.locator(".file-head:not(.sticky)", { hasText: "src/prices.py" });
+    await opened.locator(".tag", { hasText: "not in this change" }).waitFor();
+    assert.match((await opened.locator(".counts").textContent()) ?? "", /^5 lines$/);
+    assert.equal(await opened.locator("button", { hasText: /Mark reviewed/ }).count(), 0, "nothing to review in it");
+    // … and the keys that mark change nothing there
+    const progress = async () =>
+      ((await (await fetch(`${base}/api/reviews/${reviewId}/files`, { headers: { "x-review": "1" } })).json()) as { progress: unknown }).progress;
+    const before = await progress();
+    await page.keyboard.press("r");
+    await page.keyboard.press("Space");
+    await page.keyboard.press("Shift+R");
+    await page.locator(".toast", { hasText: "not part of the change" }).waitFor();
+    assert.deepEqual(await progress(), before);
+    await opened.locator("button", { hasText: "Close" }).click();
+    await opened.waitFor({ state: "detached" });
 
     // the guide, rendered, with the change marked
     await page

@@ -367,6 +367,10 @@ const lsCache = new LRU<string, Promise<Map<string, string>>>(128);
 export async function blobAt(git: Git, tree: string, path: string): Promise<string | null> {
   return (await treeIndex(git, tree)).get(path) ?? null;
 }
+/** Every file (blob) path of a tree, in git's order. */
+export async function treeFiles(git: Git, tree: string): Promise<string[]> {
+  return [...(await treeIndex(git, tree)).keys()];
+}
 function treeIndex(git: Git, tree: string): Promise<Map<string, string>> {
   const key = `${git.dir}|${tree}`;
   let p = lsCache.get(key);

@@ -74,6 +74,8 @@ export interface FileEntry {
   openThreads: number;
   interAdded?: number;
   interDeleted?: number;
+  /** not in the change set: a file of the revision opened to read (a search match, a thread on it) */
+  opened?: boolean;
 }
 
 export interface LineMeta {
@@ -106,6 +108,8 @@ export interface FileDetail {
   checkpoint: number | null;
   compare: number | null;
   binary: boolean;
+  /** a file opened outside the change set; note: why it can't be shown (not in this revision, too big, binary) */
+  opened?: { note?: string };
 }
 
 export interface Comment {

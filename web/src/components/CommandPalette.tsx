@@ -3,7 +3,7 @@ import { commands, formatKey } from "../commands";
 import { api } from "../api";
 import type { SearchResult } from "../../../server/search";
 import { explain, getState, gotoRevision, setCompare, setDefaultAgent, setState, useStore } from "../store";
-import { actionTarget, gotoFile } from "../nav";
+import { actionTarget, gotoFile, openFile } from "../nav";
 
 interface Item {
   id: string;
@@ -111,6 +111,22 @@ export function CommandPalette() {
     };
   }, [searching, reviewId, rev, q]);
 
+  // the file finder also offers the revision's other files (to read), once something is typed
+  const finding = palette.open && (palette.mode === "files" || palette.mode === "all") && !!q;
+  const [tree, setTree] = useState<{ key: string; paths: string[] } | null>(null);
+  const treeKey = `${reviewId}|${rev}`;
+  useEffect(() => {
+    if (!finding || !reviewId || tree?.key === treeKey) return;
+    let live = true;
+    api
+      .tree(reviewId, rev)
+      .then((r) => live && setTree({ key: treeKey, paths: r.paths }))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [finding, reviewId, rev, treeKey, tree?.key]);
+
   const target = useMemo(() => (palette.open && palette.mode === "explain" ? actionTarget().comment : null), [palette.open, palette.mode]);
   const targetLabel = target?.path
     ? `${target.path}${target.lineStart ? `:${target.lineStart}${target.lineEnd !== target.lineStart ? "-" + target.lineEnd : ""}` : ""}`
@@ -120,14 +136,22 @@ export function CommandPalette() {
     if (!palette.open) return [];
     const close = () => setState({ palette: { ...getState().palette, open: false } });
     const out: Item[] = [];
-    const fileItems = () =>
-      files.map((f) => ({
+    const fileItems = () => {
+      const out: Item[] = files.map((f) => ({
         id: "file:" + f.path,
         title: f.path,
         subtitle: `${f.status} +${f.added} −${f.deleted}${f.total ? ` · ${Math.round((100 * f.reviewed) / f.total)}% reviewed` : ""}${f.fresh ? ` · ${f.fresh} new` : ""}`,
         section: "Files",
         run: () => (close(), gotoFile(f.path)),
       }));
+      if (q && tree?.key === `${reviewId}|${rev}`) {
+        const inChange = new Set(files.map((f) => f.path));
+        for (const p of tree.paths)
+          if (!inChange.has(p))
+            out.push({ id: "other:" + p, title: p, subtitle: "opens to read", section: "Not in this change", run: () => (close(), openFile(p), gotoFile(p)) });
+      }
+      return out;
+    };
     if (palette.mode === "files") return fileItems();
     if (palette.mode === "search") {
       const { query, regex } = parseSearch(q);
@@ -139,8 +163,11 @@ export function CommandPalette() {
         // grouped by file (the hits come file by file)
         section: h.inChange ? h.path : `${h.path} · not in this change`,
         muted: !h.inChange,
+        // (one outside the change set opens its file to read, after the change set)
         run: () => {
-          if (h.inChange) (close(), gotoFile(h.path, h.line));
+          close();
+          if (!h.inChange) openFile(h.path);
+          gotoFile(h.path, h.line);
         },
       }));
     }
@@ -209,7 +236,7 @@ export function CommandPalette() {
       }
     }
     return out;
-  }, [palette.open, palette.mode, files, threads, templates, agents, revisions, rev, defaultAgent, q, target, found]);
+  }, [palette.open, palette.mode, files, threads, templates, agents, revisions, rev, defaultAgent, q, target, found, tree, reviewId]);
 
   const ranked = useMemo(() => {
     if (palette.mode === "search") return items; // already the matches, in file order
