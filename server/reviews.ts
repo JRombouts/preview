@@ -96,14 +96,17 @@ export interface PrStatus {
   at: number;
 }
 
-/** What the pull request itself says, as stored in its status: its state, whose it is, its reviewers' verdicts. */
-function fromPr(info: PrInfo | null) {
+/**
+ * What the pull request itself says, as stored in its status: its state, whose it is, its reviewers' verdicts (as
+ * `old` had them when GitHub didn't answer for the reviews this time).
+ */
+function fromPr(info: PrInfo | null, old?: PrStatus | null) {
   return {
     state: info?.state ?? null,
     draft: !!info?.isDraft,
     url: info?.url ?? null,
     author: info?.author?.login ?? null,
-    approval: info ? approvalOf(info) : null,
+    approval: (info && approvalOf(info)) ?? old?.approval ?? null,
   };
 }
 
@@ -414,7 +417,7 @@ async function localPrStatus(review: ReviewRow, rev: RevisionRow, info: PrInfo |
     }
   } else if (head) ahead = await count(head, "--not", "--remotes"); // no PR yet: commits that are on no remote
   return {
-    ...fromPr(info),
+    ...fromPr(info, prStatus(review)),
     prHead: info?.headRefOid ?? "",
     head: head ?? "",
     ahead,
@@ -449,7 +452,7 @@ export async function refreshFromGithub(review: ReviewRow, known?: PrInfo) {
   if (!hasPr(review)) return;
   const info = known ?? (await prView({ slug: review.gh_slug!, number: review.pr_number! }));
   const old = prStatus(review);
-  const pr = fromPr(info);
+  const pr = fromPr(info, old);
   if (
     !old ||
     old.prHead !== info.headRefOid ||
@@ -501,7 +504,7 @@ export async function syncGithub(review: ReviewRow, cause?: string) {
   const label = !r.moved ? "github sync" : r.headSha !== r.prHead ? (cause ?? "local commits") : cause ? `github push: ${cause}` : "github push";
   const res = await snapshot(review, label);
   const status: PrStatus = {
-    ...fromPr(r.info),
+    ...fromPr(r.info, prStatus(review)),
     url: r.info.url ?? review.pr_url,
     prHead: r.prHead,
     head: r.headSha,
@@ -545,7 +548,7 @@ export async function refreshPrStates(minAge = 60_000): Promise<void> {
     )
       return;
     const old = prStatus(getReview(r.id)); // as it is now: a sync may have written it meanwhile
-    const pr = fromPr(info);
+    const pr = fromPr(info, old);
     if (old && old.state === pr.state && old.draft === pr.draft && (old.author ?? null) === pr.author && sameApproval(old.approval, pr.approval)) return;
     const status: PrStatus = old
       ? { ...old, ...pr, url: pr.url ?? old.url }

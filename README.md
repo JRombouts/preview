@@ -176,7 +176,8 @@ its unpushed commits are what you review; the PR head only says what's on GitHub
 say so: the session commits but doesn't push until you ask, and replies go to GitHub only when you post them. While
 the review is open, the PR's state and new comments are checked every 2 minutes (`PREVIEW_GH_POLL_MS`). The start
 page's list of reviews shows where each pull request stands on GitHub (approved, changes requested, draft, merged or
-closed; who reviewed it on hover), read again each time you come back to it.
+closed; who reviewed it on hover), read again each time you come back to it. Only people's reviews count: a code
+review bot's comments or approval don't make a pull request reviewed.
 
 Informational threads can be resolved in one click.
 

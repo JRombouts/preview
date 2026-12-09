@@ -119,10 +119,12 @@ const me = { login: "you", type: "User" };
 if (args[0] === "repo" && args[1] === "view")
   out({ defaultBranchRef: { name: "main" }, description: "A small shop.", url: "https://github.com/acme/shop" });
 else if (args[0] === "pr" && args[1] === "view")
-  out({ number: 42, title: "Discount codes", body: "Adds discount codes.", url: "https://github.com/acme/shop/pull/42", baseRefName: "main", headRefName: "discounts", headRefOid: ${JSON.stringify(headSha)}, baseRefOid: "", author: { login: "dana" }, state: "OPEN", isDraft: false, reviewDecision: "", reviewRequests: [], reviews: S.reviews.map((r) => ({ author: { login: r.user.login }, state: r.state, submittedAt: r.submitted_at })) });
+  out({ number: 42, title: "Discount codes", body: "Adds discount codes.", url: "https://github.com/acme/shop/pull/42", baseRefName: "main", headRefName: "discounts", headRefOid: ${JSON.stringify(headSha)}, baseRefOid: "", author: { login: "dana" }, state: "OPEN", isDraft: false });
 else if (args[0] === "api" && args[1] === "user") out("you\\n");
 else if (args[0] === "api" && args[1] === "graphql" && args.some((a) => a.includes("mentionableUsers")))
   out({ data: { repository: { mentionableUsers: { nodes: [{ login: "dana", name: "Dana Reyes" }, { login: "sam", name: "Sam Okafor" }] } } } });
+else if (args[0] === "api" && args[1] === "graphql" && args.some((a) => a.includes("reviewRequests")))
+  out({ data: { repository: { pullRequest: { reviewDecision: null, reviews: { nodes: S.reviews.map((r) => ({ state: r.state, submittedAt: r.submitted_at, author: { __typename: r.user.type, login: r.user.login } })) }, reviewRequests: { nodes: [] } } } } });
 else if (args[0] === "api" && args[1] === "graphql") out([{}]);
 else if (args[0] === "api" && args[1] === "--paginate") {
   const p = args[3];

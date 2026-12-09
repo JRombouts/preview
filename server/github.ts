@@ -68,10 +68,10 @@ export interface PrInfo {
   isDraft?: boolean;
   /** GitHub's verdict, only when the base branch requires reviews (else empty) */
   reviewDecision?: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED" | "" | null;
-  /** every review submitted (`latestReviews` won't do: there a later comment hides the same reviewer's approval) */
-  reviews?: { author?: { login: string } | null; state: string; submittedAt?: string | null }[];
+  /** every review submitted, and whether its author is a bot (absent: not known) */
+  reviews?: { author?: { login: string; bot?: boolean } | null; state: string; submittedAt?: string | null }[];
   /** reviewers asked who have not reviewed since: people by login, teams by name */
-  reviewRequests?: { login?: string; name?: string; slug?: string }[];
+  reviewRequests?: { login?: string; name?: string; bot?: boolean }[];
 }
 
 /** Where a pull request stands with its reviewers. */
@@ -86,12 +86,15 @@ export interface PrApproval {
   requested: string[];
 }
 
-/** The reviewers' verdicts, as GitHub's pull request page shows them; null when the answer has no reviews (unknown). */
+/**
+ * The people's verdicts, as GitHub's pull request page shows them; null when the reviews are not known. A bot's
+ * review (Codex, Copilot) is not a review here: neither an approval nor "commented", nor waited for.
+ */
 export function approvalOf(info: PrInfo): PrApproval | null {
   if (!info.reviews) return null;
   const author = info.author?.login.toLowerCase();
   const verdict = new Map<string, string>();
-  const reviews = info.reviews.filter((r) => r.author?.login && r.state !== "PENDING");
+  const reviews = info.reviews.filter((r) => r.author?.login && !r.author.bot && r.state !== "PENDING");
   for (const r of reviews.toSorted((a, b) => (a.submittedAt ?? "").localeCompare(b.submittedAt ?? ""))) {
     const who = r.author!.login;
     if (who.toLowerCase() === author) continue; // the author answering in a review of their own
@@ -123,7 +126,8 @@ export function approvalOf(info: PrInfo): PrApproval | null {
     changes,
     commented: by("COMMENTED", "DISMISSED"),
     requested: (info.reviewRequests ?? [])
-      .map((r) => r.login ?? r.name ?? r.slug ?? "")
+      .filter((r) => !r.bot)
+      .map((r) => r.login ?? r.name ?? "")
       .filter(Boolean)
       .sort(),
   };
@@ -151,17 +155,66 @@ export function parseRepoRef(input: string): { slug: string; ref: string | null 
   return null;
 }
 
+/** A pull request, with its reviews when GitHub answers for them (else they are left unknown). */
 export async function prView(ref: PrRef): Promise<PrInfo> {
-  const out = await gh([
-    "pr",
-    "view",
-    String(ref.number),
-    "-R",
-    ref.slug,
-    "--json",
-    "number,title,body,url,baseRefName,headRefName,headRefOid,baseRefOid,author,state,isDraft,reviewDecision,reviews,reviewRequests",
+  const [out, reviews] = await Promise.all([
+    gh([
+      "pr",
+      "view",
+      String(ref.number),
+      "-R",
+      ref.slug,
+      "--json",
+      "number,title,body,url,baseRefName,headRefName,headRefOid,baseRefOid,author,state,isDraft",
+    ]),
+    prReviews(ref).catch(() => null),
   ]);
-  return JSON.parse(out);
+  const info: PrInfo = JSON.parse(out);
+  return { ...info, reviewDecision: reviews?.reviewDecision, reviews: reviews?.reviews, reviewRequests: reviews?.reviewRequests };
+}
+
+// `gh pr view` gives reviewers' logins only, and a code review bot's login doesn't say it is one (Codex reviews as
+// chatgpt-codex-connector): GraphQL says which accounts are bots. The newest 100 reviews are plenty for a verdict.
+const REVIEWS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewDecision
+      reviews(last: 100) { nodes { state submittedAt author { __typename login } } }
+      reviewRequests(first: 50) {
+        nodes { requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { name } } }
+      }
+    }
+  }
+}`;
+
+interface GqlActor {
+  __typename: string;
+  login?: string;
+  name?: string;
+}
+interface GqlReviews {
+  reviewDecision: PrInfo["reviewDecision"];
+  reviews: { nodes: { state: string; submittedAt: string | null; author: GqlActor | null }[] };
+  reviewRequests: { nodes: { requestedReviewer: GqlActor | null }[] };
+}
+
+async function prReviews(ref: PrRef): Promise<Pick<PrInfo, "reviewDecision" | "reviews" | "reviewRequests">> {
+  const [owner, name] = ref.slug.split("/");
+  const out = await gh(["api", "graphql", "-f", `query=${REVIEWS_QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${ref.number}`]);
+  const pr: GqlReviews = JSON.parse(out).data.repository.pullRequest;
+  const bot = (a: GqlActor) => a.__typename === "Bot" || /\[bot\]$/.test(a.login ?? "");
+  return {
+    reviewDecision: pr.reviewDecision ?? "",
+    reviews: pr.reviews.nodes.map((r) => ({
+      author: r.author?.login ? { login: r.author.login, bot: bot(r.author) } : null,
+      state: r.state,
+      submittedAt: r.submittedAt,
+    })),
+    reviewRequests: pr.reviewRequests.nodes
+      .map((n) => n.requestedReviewer)
+      .filter((a): a is GqlActor => !!a)
+      .map((a) => ({ login: a.login, name: a.name, bot: bot(a) })),
+  };
 }
 
 /** GitHub slug for a remote URL, if it points at github.com. */
