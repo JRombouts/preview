@@ -119,7 +119,7 @@ const me = { login: "you", type: "User" };
 if (args[0] === "repo" && args[1] === "view")
   out({ defaultBranchRef: { name: "main" }, description: "A small shop.", url: "https://github.com/acme/shop" });
 else if (args[0] === "pr" && args[1] === "view")
-  out({ number: 42, title: "Discount codes", body: "Adds discount codes.", url: "https://github.com/acme/shop/pull/42", baseRefName: "main", headRefName: "discounts", headRefOid: ${JSON.stringify(headSha)}, baseRefOid: "", author: { login: "dana" }, state: "OPEN", isDraft: false });
+  out({ number: 42, title: "Discount codes", body: "Adds discount codes.", url: "https://github.com/acme/shop/pull/42", baseRefName: "main", headRefName: "discounts", headRefOid: ${JSON.stringify(headSha)}, baseRefOid: "", author: { login: "dana" }, state: "OPEN", isDraft: false, reviewDecision: "", reviewRequests: [], reviews: S.reviews.map((r) => ({ author: { login: r.user.login }, state: r.state, submittedAt: r.submitted_at })) });
 else if (args[0] === "api" && args[1] === "user") out("you\\n");
 else if (args[0] === "api" && args[1] === "graphql" && args.some((a) => a.includes("mentionableUsers")))
   out({ data: { repository: { mentionableUsers: { nodes: [{ login: "dana", name: "Dana Reyes" }, { login: "sam", name: "Sam Okafor" }] } } } });
@@ -325,6 +325,12 @@ test(
     await page.locator(".gh-review button", { hasText: "Done" }).click();
     await page.locator(".topbar button", { hasText: "Review on GitHub" }).waitFor();
     assert.equal(await page.locator(".tag.pending").count(), 0);
+
+    // the overview asks GitHub where the pull request stands: approved, by whom on hover
+    await page.goto(`${base}/#/`);
+    const state = page.locator(".ritem .prstate");
+    await state.filter({ hasText: "approved" }).waitFor();
+    assert.equal(await state.getAttribute("title"), "Approved by you");
 
     assert.deepEqual(errors, [], "no errors in the page");
     await page.close();

@@ -24,6 +24,7 @@ import {
   hasPr,
   listReviews,
   overallProgress,
+  refreshPrStates,
   revision,
   revisions,
   setThreadStatus,
@@ -120,6 +121,11 @@ export function createApp(opts: AppOptions = {}) {
 
   // ---- reviews ---------------------------------------------------------------------------------------
   app.get("/api/reviews", (c) => c.json(listReviews()));
+  // the overview: the open pull requests' states and reviews read again from GitHub, then the list
+  app.post("/api/reviews/github", async (c) => {
+    await refreshPrStates();
+    return c.json(listReviews());
+  });
   app.post("/api/reviews", async (c) => c.json(await createReview(await c.req.json())));
   // a session asks for a review of its checkout (MCP start_review): the branch's review, or a new one
   app.post("/api/reviews/start", async (c) => {

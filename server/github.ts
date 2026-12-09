@@ -66,6 +66,67 @@ export interface PrInfo {
   author?: { login: string };
   state?: "OPEN" | "CLOSED" | "MERGED";
   isDraft?: boolean;
+  /** GitHub's verdict, only when the base branch requires reviews (else empty) */
+  reviewDecision?: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED" | "" | null;
+  /** every review submitted (`latestReviews` won't do: there a later comment hides the same reviewer's approval) */
+  reviews?: { author?: { login: string } | null; state: string; submittedAt?: string | null }[];
+  /** reviewers asked who have not reviewed since: people by login, teams by name */
+  reviewRequests?: { login?: string; name?: string; slug?: string }[];
+}
+
+/** Where a pull request stands with its reviewers. */
+export interface PrApproval {
+  /** approved, changes requested, or (when the base branch requires an approval) not approved yet; null: no verdict */
+  decision: "approved" | "changes_requested" | "review_required" | null;
+  /** reviewers (logins) by their verdict: the latest approval or change request counts, a comment after it changes nothing */
+  approved: string[];
+  changes: string[];
+  /** reviewed without a verdict (comments only, or an approval dismissed), and asked but not reviewed yet */
+  commented: string[];
+  requested: string[];
+}
+
+/** The reviewers' verdicts, as GitHub's pull request page shows them; null when the answer has no reviews (unknown). */
+export function approvalOf(info: PrInfo): PrApproval | null {
+  if (!info.reviews) return null;
+  const author = info.author?.login.toLowerCase();
+  const verdict = new Map<string, string>();
+  const reviews = info.reviews.filter((r) => r.author?.login && r.state !== "PENDING");
+  for (const r of reviews.toSorted((a, b) => (a.submittedAt ?? "").localeCompare(b.submittedAt ?? ""))) {
+    const who = r.author!.login;
+    if (who.toLowerCase() === author) continue; // the author answering in a review of their own
+    if (r.state !== "COMMENTED") verdict.set(who, r.state);
+    else if (!verdict.has(who)) verdict.set(who, r.state);
+  }
+  const by = (...states: string[]) =>
+    [...verdict]
+      .filter(([, s]) => states.includes(s))
+      .map(([who]) => who)
+      .sort();
+  const approved = by("APPROVED");
+  const changes = by("CHANGES_REQUESTED");
+  const d = info.reviewDecision;
+  return {
+    decision:
+      d === "APPROVED"
+        ? "approved"
+        : d === "CHANGES_REQUESTED"
+          ? "changes_requested"
+          : d === "REVIEW_REQUIRED"
+            ? "review_required"
+            : changes.length
+              ? "changes_requested"
+              : approved.length
+                ? "approved"
+                : null,
+    approved,
+    changes,
+    commented: by("COMMENTED", "DISMISSED"),
+    requested: (info.reviewRequests ?? [])
+      .map((r) => r.login ?? r.name ?? r.slug ?? "")
+      .filter(Boolean)
+      .sort(),
+  };
 }
 
 export interface RepoInfo {
@@ -98,7 +159,7 @@ export async function prView(ref: PrRef): Promise<PrInfo> {
     "-R",
     ref.slug,
     "--json",
-    "number,title,body,url,baseRefName,headRefName,headRefOid,baseRefOid,author,state,isDraft",
+    "number,title,body,url,baseRefName,headRefName,headRefOid,baseRefOid,author,state,isDraft,reviewDecision,reviews,reviewRequests",
   ]);
   return JSON.parse(out);
 }

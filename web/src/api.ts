@@ -44,6 +44,8 @@ const qs = (o: Record<string, unknown>) =>
 
 export const api = {
   reviews: () => req<Review[]>("GET", "/api/reviews"),
+  /** the reviews, after reading the open pull requests' states and reviews again (at most once a minute each) */
+  reviewsFromGithub: () => req<Review[]>("POST", "/api/reviews/github"),
   createReview: (b: { repoPath?: string; base?: string; head?: string; pr?: string; title?: string; explore?: string }) =>
     req<Review>("POST", "/api/reviews", b),
   archiveReview: (id: number) => req("DELETE", `/api/reviews/${id}`),

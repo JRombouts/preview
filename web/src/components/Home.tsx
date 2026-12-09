@@ -1,6 +1,50 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
+import { prStatusOf } from "../store";
 import type { Review } from "../types";
+
+const names = (who: string[]) => (who.length > 1 ? `${who.slice(0, -1).join(", ")} and ${who[who.length - 1]}` : who[0]);
+
+/** Where a pull request stands on GitHub: merged or closed, a draft, or its reviewers' verdict (who, on hover). */
+function PrState({ review }: { review: Review }) {
+  const pr = prStatusOf(review);
+  if (!review.pr_number || !pr) return null;
+  const a = pr.approval;
+  const who = a
+    ? [
+        a.approved.length && `Approved by ${names(a.approved)}`,
+        a.changes.length && `Changes requested by ${names(a.changes)}`,
+        a.commented.length && `Commented: ${names(a.commented)}`,
+        a.requested.length && `Waiting for ${names(a.requested)}`,
+      ]
+        .filter(Boolean)
+        .join("\n")
+    : "";
+  const [cls, label] =
+    pr.state === "MERGED"
+      ? ["merged", "merged"]
+      : pr.state === "CLOSED"
+        ? ["", "closed"]
+        : pr.draft
+          ? ["", "draft"]
+          : a?.decision === "approved"
+            ? ["ok", "✓ approved"]
+            : a?.decision === "changes_requested"
+              ? ["error", "changes requested"]
+              : a?.decision === "review_required"
+                ? ["warn", "review required"]
+                : a?.requested.length
+                  ? ["", "review requested"]
+                  : a?.commented.length
+                    ? ["", "commented"]
+                    : ["", ""];
+  if (!label) return null;
+  return (
+    <span className={`tag prstate ${cls}`} title={who || undefined}>
+      {label}
+    </span>
+  );
+}
 
 export function Home() {
   const [reviews, setReviews] = useState<Review[] | null>(null);
@@ -11,12 +55,27 @@ export function Home() {
   const [repo, setRepo] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  // archived while GitHub was being asked: not brought back by its answer
+  const archived = useRef(new Set<number>());
   useEffect(() => {
     document.title = "preview";
-    void api
+    let live = true;
+    const show = (rs: Review[]) => live && setReviews(rs.filter((r) => !archived.current.has(r.id)));
+    // then where the pull requests stand now (approved, merged, …); GitHub unreachable: the states last seen stay
+    const fromGithub = () => api.reviewsFromGithub().then(show, () => {});
+    api
       .reviews()
-      .then(setReviews)
-      .catch((e) => setErr(e.message));
+      .then((rs) => {
+        show(rs);
+        void fromGithub();
+      })
+      .catch((e) => live && setErr(e.message));
+    const onShow = () => document.visibilityState === "visible" && void fromGithub();
+    document.addEventListener("visibilitychange", onShow);
+    return () => {
+      live = false;
+      document.removeEventListener("visibilitychange", onShow);
+    };
   }, []);
 
   const create = async (e: React.FormEvent) => {
@@ -111,6 +170,7 @@ export function Home() {
         {reviews?.map((r) => (
           <a key={r.id} className="ritem" href={`#/r/${r.id}`}>
             <span className={`tag ${r.source}`}>{r.kind === "explore" ? "explore" : r.pr_number ? `PR #${r.pr_number}` : "local"}</span>
+            <PrState review={r} />
             <span className="rtitle ellipsis">{r.title}</span>
             <span className="spacer" />
             <span className="small muted">
@@ -121,6 +181,7 @@ export function Home() {
               title="Archive"
               onClick={(e) => {
                 e.preventDefault();
+                archived.current.add(r.id);
                 void api.archiveReview(r.id).then(() => setReviews((rs) => rs?.filter((x) => x.id !== r.id) ?? null));
               }}
             >

@@ -22,7 +22,20 @@ import {
   toRanges,
 } from "./reviewstate.ts";
 import { publish } from "./events.ts";
-import { checkoutPr, gh, parsePrRef, prView, remoteSlugs, repoSlug, syncPr, ensureClone, type LocalBranch, type PrInfo } from "./github.ts";
+import {
+  approvalOf,
+  checkoutPr,
+  gh,
+  parsePrRef,
+  prView,
+  remoteSlugs,
+  repoSlug,
+  syncPr,
+  ensureClone,
+  type LocalBranch,
+  type PrApproval,
+  type PrInfo,
+} from "./github.ts";
 
 export interface ReviewRow {
   id: number;
@@ -78,8 +91,23 @@ export interface PrStatus {
   dirty?: boolean;
   /** the pull request's author on GitHub (a colleague's PR: the reviewer's comments go into their GitHub review) */
   author?: string | null;
+  /** its reviewers' verdicts (absent: not read yet) */
+  approval?: PrApproval | null;
   at: number;
 }
+
+/** What the pull request itself says, as stored in its status: its state, whose it is, its reviewers' verdicts. */
+function fromPr(info: PrInfo | null) {
+  return {
+    state: info?.state ?? null,
+    draft: !!info?.isDraft,
+    url: info?.url ?? null,
+    author: info?.author?.login ?? null,
+    approval: info ? approvalOf(info) : null,
+  };
+}
+
+const sameApproval = (a: PrApproval | null | undefined, b: PrApproval | null | undefined) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 export const hasPr = (r: ReviewRow) => !!(r.gh_slug && r.pr_number);
 
@@ -189,16 +217,13 @@ export async function createReview(input: CreateReviewInput): Promise<ReviewRow>
     );
     // where the PR stands, and whose it is from the start (a colleague's: comments go into the GitHub review)
     const status: PrStatus = {
-      state: co.info.state ?? null,
-      draft: !!co.info.isDraft,
-      url: co.info.url ?? null,
+      ...fromPr(co.info),
       prHead: co.headSha,
       head: co.headSha,
       ahead: 0,
       behind: 0,
       diverged: false,
       local: false,
-      author: co.info.author?.login ?? null,
       at: t,
     };
     exec("update reviews set pr_status = ? where id = ?", JSON.stringify(status), id);
@@ -389,9 +414,7 @@ async function localPrStatus(review: ReviewRow, rev: RevisionRow, info: PrInfo |
     }
   } else if (head) ahead = await count(head, "--not", "--remotes"); // no PR yet: commits that are on no remote
   return {
-    state: info?.state ?? null,
-    draft: !!info?.isDraft,
-    url: info?.url ?? null,
+    ...fromPr(info),
     prHead: info?.headRefOid ?? "",
     head: head ?? "",
     ahead,
@@ -399,7 +422,6 @@ async function localPrStatus(review: ReviewRow, rev: RevisionRow, info: PrInfo |
     diverged: ahead > 0 && behind !== 0,
     local: true,
     dirty,
-    author: info?.author?.login ?? null,
     at: now(),
   };
 }
@@ -427,8 +449,15 @@ export async function refreshFromGithub(review: ReviewRow) {
   if (!hasPr(review)) return;
   const info = await prView({ slug: review.gh_slug!, number: review.pr_number! });
   const old = prStatus(review);
-  const author = info.author?.login ?? null;
-  if (!old || old.prHead !== info.headRefOid || old.state !== (info.state ?? null) || old.draft !== !!info.isDraft || (old.author ?? null) !== author) {
+  const pr = fromPr(info);
+  if (
+    !old ||
+    old.prHead !== info.headRefOid ||
+    old.state !== pr.state ||
+    old.draft !== pr.draft ||
+    (old.author ?? null) !== pr.author ||
+    !sameApproval(old.approval, pr.approval)
+  ) {
     const latest = revision(review.id);
     let status: PrStatus;
     if (review.source === "local") status = await localPrStatus(review, latest, info);
@@ -445,15 +474,12 @@ export async function refreshFromGithub(review: ReviewRow) {
       const behind = head === info.headRefOid ? 0 : await count(`${head}..${info.headRefOid}`);
       status = {
         ...(old ?? { local: false }),
-        state: info.state ?? null,
-        draft: !!info.isDraft,
-        url: info.url,
+        ...pr,
         prHead: info.headRefOid,
         head,
         ahead,
         behind,
         diverged: ahead > 0 && behind > 0,
-        author,
         at: now(),
       };
     }
@@ -475,8 +501,7 @@ export async function syncGithub(review: ReviewRow, cause?: string) {
   const label = !r.moved ? "github sync" : r.headSha !== r.prHead ? (cause ?? "local commits") : cause ? `github push: ${cause}` : "github push";
   const res = await snapshot(review, label);
   const status: PrStatus = {
-    state: r.info.state ?? null,
-    draft: !!r.info.isDraft,
+    ...fromPr(r.info),
     url: r.info.url ?? review.pr_url,
     prHead: r.prHead,
     head: r.headSha,
@@ -484,7 +509,6 @@ export async function syncGithub(review: ReviewRow, cause?: string) {
     behind: r.behind,
     diverged: r.diverged,
     local: !!r.localHead,
-    author: r.info.author?.login ?? null,
     at: now(),
   };
   exec("update reviews set pr_status = ? where id = ?", JSON.stringify(status), review.id);
@@ -492,6 +516,40 @@ export async function syncGithub(review: ReviewRow, cause?: string) {
   // the PR's comments too (after the snapshot, so new commits' line numbers resolve); failures are reported, not thrown
   const { syncGithubComments } = await import("./ghcomments.ts");
   return { ...res, pr: status, comments: await syncGithubComments(review) };
+}
+
+const prChecked = new Map<number, number>();
+
+/**
+ * For the overview: each open pull request's state and its reviewers' verdicts, read again at most once per
+ * `minAge` ms. Only what the pull request says is stored; the checkout, the revisions and ahead/behind are left to
+ * the review's own sync, which notices a new head by comparing it with the one it saw last (kept as it was here).
+ */
+export async function refreshPrStates(minAge = 60_000): Promise<void> {
+  const due = listReviews().filter((r) => {
+    const state = prStatus(r)?.state;
+    return hasPr(r) && !isExplore(r) && state !== "MERGED" && state !== "CLOSED" && Date.now() - (prChecked.get(r.id) ?? 0) >= minAge;
+  });
+  for (const r of due) prChecked.set(r.id, Date.now());
+  const one = async (r: ReviewRow) => {
+    const info = await prView({ slug: r.gh_slug!, number: r.pr_number! }).catch(() => null); // unreachable: the stored state stays
+    if (!info) return;
+    const old = prStatus(getReview(r.id)); // as it is now: a sync may have written it meanwhile
+    const pr = fromPr(info);
+    if (old && old.state === pr.state && old.draft === pr.draft && (old.author ?? null) === pr.author && sameApproval(old.approval, pr.approval)) return;
+    const status: PrStatus = old
+      ? { ...old, ...pr, url: pr.url ?? old.url }
+      : { ...pr, prHead: "", head: "", ahead: 0, behind: 0, diverged: false, local: r.source === "local", at: now() };
+    exec("update reviews set pr_status = ? where id = ?", JSON.stringify(status), r.id);
+    publish({ type: "review", reviewId: r.id });
+  };
+  // a few at a time: one `gh` call each
+  const queue = [...due];
+  await Promise.all(
+    Array.from({ length: Math.min(4, queue.length) }, async () => {
+      for (let r = queue.shift(); r; r = queue.shift()) await one(r);
+    }),
+  );
 }
 
 // ---------------------------------------------------------------------------------------------------------

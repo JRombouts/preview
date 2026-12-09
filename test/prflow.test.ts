@@ -224,7 +224,7 @@ else { process.stderr.write("not available in tests: gh " + a.join(" ")); proces
   sh(dev, "push", "-q", "origin", "feature2");
   const head = sh(dev, "rev-parse", "HEAD");
   writeFileSync(prs, JSON.stringify([{ number: 8, url: "https://github.com/o/r2/pull/8", headRefName: "feature2" }]));
-  const prJson = (h: string) =>
+  const prJson = (h: string, more: object = {}) =>
     JSON.stringify({
       number: 8,
       title: "F2",
@@ -236,6 +236,7 @@ else { process.stderr.write("not available in tests: gh " + a.join(" ")); proces
       baseRefOid: "",
       state: "OPEN",
       isDraft: true,
+      ...more,
     });
   writeFileSync(pr, prJson(head));
   s = await R.syncGithub(review);
@@ -271,6 +272,64 @@ else { process.stderr.write("not available in tests: gh " + a.join(" ")); proces
   assert.deepEqual([st.ahead, st.behind], [0, -1]);
   assert.equal(R.revisions(review.id).length, revs);
   assert.equal(sh(dev, "rev-parse", "HEAD"), head, "the developer's checkout is untouched");
+
+  // ready for review, and a colleague approves without pushing anything: the background check stores it
+  const colleague = sh(other, "rev-parse", "HEAD");
+  const approved = [{ author: { login: "teammate" }, state: "APPROVED", submittedAt: "2026-12-01T10:00:00Z" }];
+  writeFileSync(pr, prJson(colleague, { isDraft: false, reviews: approved }));
+  await R.refreshFromGithub(R.getReview(review.id));
+  let now = R.prStatus(R.getReview(review.id))!;
+  assert.deepEqual([now.draft, now.approval?.decision, now.approval?.approved], [false, "approved", ["teammate"]]);
+  assert.equal(R.revisions(review.id).length, revs);
+
+  // the overview asks GitHub again: another reviewer wants changes, and the PR has moved on. Only the PR's own
+  // state is stored: its head stays the one the review's sync saw, so that sync still notices the push
+  DB.exec("update reviews set archived = 1 where id != ?", review.id);
+  const changes = [...approved, { author: { login: "sam" }, state: "CHANGES_REQUESTED", submittedAt: "2026-12-02T10:00:00Z" }];
+  writeFileSync(pr, prJson("f".repeat(40), { isDraft: false, reviews: changes }));
+  await R.refreshPrStates(0);
+  now = R.prStatus(R.getReview(review.id))!;
+  assert.deepEqual([now.approval?.decision, now.approval?.changes], ["changes_requested", ["sam"]]);
+  assert.deepEqual([now.prHead, now.ahead, now.behind], [colleague, 0, -1]);
+  assert.equal(R.revisions(review.id).length, revs);
+  // at most once a minute
+  writeFileSync(pr, prJson(colleague, { isDraft: false, reviews: approved }));
+  await R.refreshPrStates();
+  assert.equal(R.prStatus(R.getReview(review.id))!.approval?.decision, "changes_requested");
+  // merged: stored, and not asked about again
+  writeFileSync(pr, prJson(colleague, { isDraft: false, reviews: approved, state: "MERGED" }));
+  await R.refreshPrStates(0);
+  assert.equal(R.prStatus(R.getReview(review.id))!.state, "MERGED");
+  writeFileSync(pr, prJson(colleague, { isDraft: false, reviews: approved, state: "OPEN" }));
+  await R.refreshPrStates(0);
+  assert.equal(R.prStatus(R.getReview(review.id))!.state, "MERGED");
+  DB.exec("update reviews set archived = 0 where id != ?", review.id);
+});
+
+test("a pull request's reviewers' verdicts: the latest approval or change request counts, a comment after it changes nothing", async () => {
+  const { approvalOf } = await import("../server/github.ts");
+  const base = { number: 1, title: "", body: "", url: "", baseRefName: "main", headRefName: "f", headRefOid: "", baseRefOid: "", author: { login: "dana" } };
+  const at = (d: number) => `2026-12-0${d}T10:00:00Z`;
+  const review = (login: string, state: string, d: number) => ({ author: { login }, state, submittedAt: at(d) });
+  assert.equal(approvalOf(base), null, "no reviews in the answer: unknown");
+  assert.deepEqual(approvalOf({ ...base, reviews: [] }), { decision: null, approved: [], changes: [], commented: [], requested: [] });
+  const a = approvalOf({
+    ...base,
+    reviews: [
+      review("teammate", "COMMENTED", 3), // out of order: sorted by time
+      review("teammate", "APPROVED", 2),
+      review("sam", "APPROVED", 1),
+      review("sam", "CHANGES_REQUESTED", 4),
+      review("kim", "DISMISSED", 1), // a change request dismissed
+      review("dana", "COMMENTED", 5), // the author answering
+      { author: { login: "you" }, state: "PENDING", submittedAt: null },
+    ],
+    reviewRequests: [{ login: "lee" }, { name: "core", slug: "core" }],
+  })!;
+  assert.deepEqual(a, { decision: "changes_requested", approved: ["teammate"], changes: ["sam"], commented: ["kim"], requested: ["core", "lee"] });
+  // the base branch requires reviews: GitHub's decision stands
+  assert.equal(approvalOf({ ...base, reviewDecision: "REVIEW_REQUIRED", reviews: [review("teammate", "APPROVED", 1)] })!.decision, "review_required");
+  assert.equal(approvalOf({ ...base, reviewDecision: "", reviews: [review("teammate", "APPROVED", 1)] })!.decision, "approved");
 });
 
 test("squash-merged stack: after merging main into the branch locally, only the merge commit is not on GitHub, and the change set is the PR's own", async () => {
