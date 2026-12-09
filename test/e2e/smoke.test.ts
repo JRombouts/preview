@@ -123,6 +123,8 @@ else if (args[0] === "pr" && args[1] === "view")
 else if (args[0] === "api" && args[1] === "user") out("you\\n");
 else if (args[0] === "api" && args[1] === "graphql" && args.some((a) => a.includes("mentionableUsers")))
   out({ data: { repository: { mentionableUsers: { nodes: [{ login: "dana", name: "Dana Reyes" }, { login: "sam", name: "Sam Okafor" }] } } } });
+else if (args[0] === "api" && args[1] === "graphql" && args.some((a) => a.includes("reviewRequests")))
+  out({ data: { repository: { pullRequest: { reviewDecision: null, reviews: { nodes: S.reviews.map((r) => ({ state: r.state, submittedAt: r.submitted_at, author: { __typename: r.user.type, login: r.user.login } })) }, reviewRequests: { nodes: [] } } } } });
 else if (args[0] === "api" && args[1] === "graphql") out([{}]);
 else if (args[0] === "api" && args[1] === "--paginate") {
   const p = args[3];
@@ -325,6 +327,12 @@ test(
     await page.locator(".gh-review button", { hasText: "Done" }).click();
     await page.locator(".topbar button", { hasText: "Review on GitHub" }).waitFor();
     assert.equal(await page.locator(".tag.pending").count(), 0);
+
+    // the overview asks GitHub where the pull request stands: approved, by whom on hover
+    await page.goto(`${base}/#/`);
+    const state = page.locator(".ritem .prstate");
+    await state.filter({ hasText: "approved" }).waitFor();
+    assert.equal(await state.getAttribute("title"), "Approved by you");
 
     assert.deepEqual(errors, [], "no errors in the page");
     await page.close();

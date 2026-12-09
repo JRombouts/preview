@@ -27,6 +27,14 @@
   --map-dir: #d8dde4;
   --heat-lo: #9dc8f7;
   --heat-hi: #0e3d7e;
+  --pr-ok-bg: #dcfce7;
+  --pr-ok-fg: #166534;
+  --pr-bad-bg: #fee2e2;
+  --pr-bad-fg: #b91c1c;
+  --pr-warn-bg: #fef3c7;
+  --pr-warn-fg: #92400e;
+  --pr-merged-bg: #f3e8ff;
+  --pr-merged-fg: #6b21a8;
   --mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
   --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   color-scheme: light;
@@ -61,6 +69,14 @@
     --map-dir: #2e3443;
     --heat-lo: #1757ac;
     --heat-hi: #cce3fd;
+    --pr-ok-bg: #14532d99;
+    --pr-ok-fg: #86efac;
+    --pr-bad-bg: #7f1d1d99;
+    --pr-bad-fg: #fca5a5;
+    --pr-warn-bg: #78350f99;
+    --pr-warn-fg: #fcd34d;
+    --pr-merged-bg: #581c8799;
+    --pr-merged-fg: #d8b4fe;
     color-scheme: dark;
   }
 }
@@ -92,6 +108,14 @@
   --map-dir: #2e3443;
   --heat-lo: #1757ac;
   --heat-hi: #cce3fd;
+  --pr-ok-bg: #14532d99;
+  --pr-ok-fg: #86efac;
+  --pr-bad-bg: #7f1d1d99;
+  --pr-bad-fg: #fca5a5;
+  --pr-warn-bg: #78350f99;
+  --pr-warn-fg: #fcd34d;
+  --pr-merged-bg: #581c8799;
+  --pr-merged-fg: #d8b4fe;
   color-scheme: dark;
 }
 
@@ -266,6 +290,23 @@ textarea:focus {
 .tag.done {
   background: #dcfce7;
   color: #166534;
+}
+/* a pull request's state on the overview (Home) */
+.tag.prstate.ok {
+  background: var(--pr-ok-bg);
+  color: var(--pr-ok-fg);
+}
+.tag.prstate.error {
+  background: var(--pr-bad-bg);
+  color: var(--pr-bad-fg);
+}
+.tag.prstate.warn {
+  background: var(--pr-warn-bg);
+  color: var(--pr-warn-fg);
+}
+.tag.prstate.merged {
+  background: var(--pr-merged-bg);
+  color: var(--pr-merged-fg);
 }
 .badge {
   font-size: 10px;
@@ -1609,10 +1650,31 @@ pre.mermaid-error {
   display: flex;
   gap: 10px;
   align-items: center;
+  min-width: 0; /* a long title shortens (…) instead of pushing the counts and ✕ out of the list */
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 8px;
   color: var(--fg);
+}
+.ritem > .small {
+  flex: none;
+  white-space: nowrap;
+}
+/* narrow: the tags and ✕ on top, then the title, then the counts */
+@media (max-width: 600px) {
+  .ritem {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .ritem > .rtitle {
+    order: 1;
+    flex: 1 0 100%;
+  }
+  .ritem > .small {
+    order: 2;
+    flex: 1 0 100%;
+    white-space: normal;
+  }
 }
 .ritem:hover {
   background: var(--bg2);
