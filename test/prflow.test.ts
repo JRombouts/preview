@@ -5,7 +5,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -195,11 +195,13 @@ test("local review to PR: stage 1 knows what is on no remote and uncommitted; th
   const pr = path.join(tmp, "pr2.json");
   writeFileSync(prs, "[]");
   const fake = path.join(tmp, "fake-gh2.mjs");
+  const ghLog = path.join(tmp, "gh2.log");
   writeFileSync(
     fake,
     `#!/usr/bin/env node
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 const a = process.argv.slice(2);
+appendFileSync(${JSON.stringify(ghLog)}, a.join(" ") + "\\n");
 if (a[0] === "pr" && a[1] === "list") process.stdout.write(a.includes("o/r2") ? readFileSync(${JSON.stringify(prs)}, "utf8") : "[]");
 else if (a[0] === "pr" && a[1] === "view") process.stdout.write(readFileSync(${JSON.stringify(pr)}, "utf8"));
 else { process.stderr.write("not available in tests: gh " + a.join(" ")); process.exit(1); }
@@ -296,10 +298,17 @@ else { process.stderr.write("not available in tests: gh " + a.join(" ")); proces
   writeFileSync(pr, prJson(colleague, { isDraft: false, reviews: approved }));
   await R.refreshPrStates();
   assert.equal(R.prStatus(R.getReview(review.id))!.approval?.decision, "changes_requested");
-  // merged: stored, and not asked about again
+  // merged: the review's last check (its last comments are asked for), and not asked about again
   writeFileSync(pr, prJson(colleague, { isDraft: false, reviews: approved, state: "MERGED" }));
+  writeFileSync(ghLog, "");
   await R.refreshPrStates(0);
   assert.equal(R.prStatus(R.getReview(review.id))!.state, "MERGED");
+  assert.ok(
+    readFileSync(ghLog, "utf8")
+      .split("\n")
+      .some((l) => l.startsWith("api ") && l.includes("o/r2")),
+    "the comments were asked for",
+  );
   writeFileSync(pr, prJson(colleague, { isDraft: false, reviews: approved, state: "OPEN" }));
   await R.refreshPrStates(0);
   assert.equal(R.prStatus(R.getReview(review.id))!.state, "MERGED");

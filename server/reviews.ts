@@ -445,9 +445,9 @@ async function syncLocalReview(review: ReviewRow, cause?: string) {
  * The background check while a review is open: the PR's state and new comments. Never moves a checkout and never
  * records a revision (new commits on GitHub show up as "behind"; `g p` or the session's turn brings them in).
  */
-export async function refreshFromGithub(review: ReviewRow) {
+export async function refreshFromGithub(review: ReviewRow, known?: PrInfo) {
   if (!hasPr(review)) return;
-  const info = await prView({ slug: review.gh_slug!, number: review.pr_number! });
+  const info = known ?? (await prView({ slug: review.gh_slug!, number: review.pr_number! }));
   const old = prStatus(review);
   const pr = fromPr(info);
   if (
@@ -534,6 +534,16 @@ export async function refreshPrStates(minAge = 60_000): Promise<void> {
   const one = async (r: ReviewRow) => {
     const info = await prView({ slug: r.gh_slug!, number: r.pr_number! }).catch(() => null); // unreachable: the stored state stays
     if (!info) return;
+    // merged or closed since it was last seen: the check a review gets while open, once (its last comments come in;
+    // it is not checked again). Should that fail, the state is still stored below.
+    if (
+      (info.state === "MERGED" || info.state === "CLOSED") &&
+      (await refreshFromGithub(getReview(r.id), info).then(
+        () => true,
+        () => false,
+      ))
+    )
+      return;
     const old = prStatus(getReview(r.id)); // as it is now: a sync may have written it meanwhile
     const pr = fromPr(info);
     if (old && old.state === pr.state && old.draft === pr.draft && (old.author ?? null) === pr.author && sameApproval(old.approval, pr.approval)) return;
