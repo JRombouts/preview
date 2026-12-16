@@ -18,6 +18,7 @@
 import { Git, splitLines } from "./git.ts";
 import { Hunk, addedLines, blobHunks, deletedLines, hunkNewFrom, hunkOldFrom, mapNewToOld, primeTreePairs } from "./diff.ts";
 import { ChangeSet, FileChange, computeChangeSet, renamesBetween } from "./changeset.ts";
+import type { BaseWhy } from "./base.ts";
 
 export interface RevisionRow {
   id: number;
@@ -33,6 +34,10 @@ export interface RevisionRow {
   added: number;
   deleted: number;
   created_at: number;
+  /** what it is against (see base.ts; null in revisions recorded before this was) */
+  base_ref?: string | null;
+  base_branch?: string | null;
+  base_why?: BaseWhy | null;
 }
 
 export interface MarkRow {

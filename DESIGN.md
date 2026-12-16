@@ -50,6 +50,23 @@ honouring `.gitignore`). A **revision** is an immutable snapshot `(base commit, 
 * Base is `merge-base(base ref, head)` — the same three-dot semantics as GitHub — so upstream churn never appears as
   part of the change. If the base is `HEAD` (reviewing uncommitted work), it is pinned to a SHA at creation so
   commits made during the review stay in the change.
+* In a stack of branches the base ref goes stale, so each snapshot chooses it again (`server/base.ts`). The
+  candidates are:
+  * **with an open pull request**: GitHub's base, as the local branch and as each remote's branch (in a fork's
+    checkout GitHub's main is `upstream/main`, and a local main is often behind);
+  * **without one**: the given base, and the branches of the repository's other open reviews that the head contains
+    (after a reorder, the branch below; a sibling sharing more history is not below);
+  * **after a squash merge**: the commits a merged pull request's review recorded (GitHub's last head, each
+    revision's head) that the head still contains, and what it was merged into. Until main is merged in, the merged
+    branch's last commit is what this branch adds to. It is merged by GitHub's word, so a pull request below that was
+    closed unmerged leaves its changes to this one. Taken from the merged review rather than from this review's last
+    revision, it survives a snapshot taken before the merge was known, and the branch's deletion.
+
+  Among the candidates, the one leaving the fewest changed files wins: the branch's own change. A branch that
+  contains the head is never its base. Merged and closed reviews keep their base. Each revision records the ref,
+  that ref's branch and the reason (`base_ref`, `base_branch`, `base_why`). One case still shows more than the
+  branch's own change, as GitHub does: a branch that merged main while the branch below hasn't yet (no single commit
+  is below both).
 * New revisions are created by: the server's watcher (polls workdirs of reviews that are open in a browser),
   every agent job (before and after it runs, so an agent's edit is always its own revision), explicit refresh,
   the MCP `snapshot` tool, and GitHub sync. Unchanged state never creates a revision.

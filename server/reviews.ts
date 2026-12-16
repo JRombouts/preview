@@ -22,12 +22,14 @@ import {
   toRanges,
 } from "./reviewstate.ts";
 import { publish } from "./events.ts";
+import { chooseBase, repositoryOf, type BaseChoice } from "./base.ts";
 import {
   approvalOf,
   checkoutPr,
   gh,
   parsePrRef,
   prView,
+  remoteForSlug,
   remoteSlugs,
   repoSlug,
   syncPr,
@@ -93,6 +95,8 @@ export interface PrStatus {
   author?: string | null;
   /** its reviewers' verdicts (absent: not read yet) */
   approval?: PrApproval | null;
+  /** the branch it is based on, on GitHub (a stacked PR's is the branch below; absent: not read yet) */
+  base?: string | null;
   at: number;
 }
 
@@ -107,8 +111,17 @@ function fromPr(info: PrInfo | null, old?: PrStatus | null) {
     url: info?.url ?? null,
     author: info?.author?.login ?? null,
     approval: (info && approvalOf(info)) ?? old?.approval ?? null,
+    base: info?.baseRefName || old?.base || null,
   };
 }
+
+/** What the pull request says changed since `old` (its state, its reviewers' verdicts, its base…). */
+const prChanged = (old: PrStatus, pr: ReturnType<typeof fromPr>) =>
+  old.state !== pr.state ||
+  old.draft !== pr.draft ||
+  (old.author ?? null) !== pr.author ||
+  !sameApproval(old.approval, pr.approval) ||
+  (old.base ?? null) !== pr.base;
 
 const sameApproval = (a: PrApproval | null | undefined, b: PrApproval | null | undefined) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
@@ -130,11 +143,24 @@ export function getReview(id: number): ReviewRow {
 }
 
 export function listReviews() {
-  return q<ReviewRow & { revs: number; last_added: number; last_deleted: number; last_files: number }>(
+  return q<
+    ReviewRow & {
+      revs: number;
+      last_added: number;
+      last_deleted: number;
+      last_files: number;
+      last_base_ref: string | null;
+      last_base_branch: string | null;
+      last_base_why: string | null;
+    }
+  >(
     `select r.*, (select count(*) from revisions v where v.review_id = r.id) as revs,
             (select added from revisions v where v.review_id = r.id order by seq desc limit 1) as last_added,
             (select deleted from revisions v where v.review_id = r.id order by seq desc limit 1) as last_deleted,
-            (select files from revisions v where v.review_id = r.id order by seq desc limit 1) as last_files
+            (select files from revisions v where v.review_id = r.id order by seq desc limit 1) as last_files,
+            (select base_ref from revisions v where v.review_id = r.id order by seq desc limit 1) as last_base_ref,
+            (select base_branch from revisions v where v.review_id = r.id order by seq desc limit 1) as last_base_branch,
+            (select base_why from revisions v where v.review_id = r.id order by seq desc limit 1) as last_base_why
        from reviews r where archived = 0 order by updated_at desc`,
   );
 }
@@ -247,6 +273,7 @@ export async function createReview(input: CreateReviewInput): Promise<ReviewRow>
   // A moving symbolic base like HEAD would swallow commits made during the review: pin it.
   if (/^(HEAD|@)([~^].*)?$/.test(base)) base = baseSha;
   const branch = (await git.tryRun(["rev-parse", "--abbrev-ref", "HEAD"]))?.trim();
+  base = await namedBase(git, base, baseSha, branch);
   const label = head === "WORKTREE" ? `${branch && branch !== "HEAD" ? branch : "HEAD"} (working tree)` : head;
   const baseLabel = /^[0-9a-f]{40}$/.test(base) ? base.slice(0, 8) : base;
   const t = now();
@@ -270,15 +297,21 @@ export async function createReview(input: CreateReviewInput): Promise<ReviewRow>
 
 const snapshotLocks = new Map<number, Promise<unknown>>();
 
+interface SnapshotOpts {
+  /** the pull request's base on GitHub, just read (else the one stored with its status) */
+  githubBase?: string;
+}
+
 /** Take a snapshot of the review's workdir; creates a new revision only if base or head changed. */
-export function snapshot(review: ReviewRow, cause: string): Promise<{ revision: RevisionRow; created: boolean }> {
+export function snapshot(review: ReviewRow, cause: string, opts: SnapshotOpts = {}): Promise<{ revision: RevisionRow; created: boolean }> {
   const prev = snapshotLocks.get(review.id) ?? Promise.resolve();
-  const next = prev.catch(() => {}).then(() => doSnapshot(review, cause));
+  const next = prev.catch(() => {}).then(() => doSnapshot(review, cause, opts));
   snapshotLocks.set(review.id, next);
   return next;
 }
 
-async function doSnapshot(review: ReviewRow, cause: string): Promise<{ revision: RevisionRow; created: boolean }> {
+async function doSnapshot(review: ReviewRow, cause: string, opts: SnapshotOpts): Promise<{ revision: RevisionRow; created: boolean }> {
+  review = getReview(review.id); // as it is now: a sync may have stored its pull request's base meanwhile
   const git = gitFor(review.workdir);
   let headCommit: string | null;
   let tree: string;
@@ -291,13 +324,19 @@ async function doSnapshot(review: ReviewRow, cause: string): Promise<{ revision:
     if (!headCommit) throw new HttpError(400, `head ref ${review.head_ref} no longer exists`);
     tree = await git.treeOf(headCommit);
   }
-  const baseTip = await git.revParse(review.base_ref);
-  if (!baseTip) throw new HttpError(400, `base ref ${review.base_ref} no longer exists`);
-  const baseCommit = (headCommit && (await git.mergeBase(baseTip, headCommit))) || baseTip;
+  const latest = q1<RevisionRow>("select * from revisions where review_id = ? order by seq desc limit 1", review.id);
+  const base = await baseFor(review, git, headCommit, tree, latest ?? null, opts.githubBase);
+  const baseCommit = base.commit;
   const baseTree = await git.treeOf(baseCommit);
 
-  const latest = q1<RevisionRow>("select * from revisions where review_id = ? order by seq desc limit 1", review.id);
-  if (latest && latest.base_commit === baseCommit && latest.head_tree === tree) return { revision: latest, created: false };
+  if (latest && latest.base_commit === baseCommit && latest.head_tree === tree) {
+    // the same change, found another way (main merged in, with nothing else new on it): said as it is now
+    if (latest.base_ref !== base.ref || latest.base_branch !== base.branch || latest.base_why !== base.why) {
+      exec("update revisions set base_ref = ?, base_branch = ?, base_why = ? where id = ?", base.ref, base.branch, base.why, latest.id);
+      return { revision: revision(review.id, latest.seq), created: false };
+    }
+    return { revision: latest, created: false };
+  }
 
   const seq = (latest?.seq ?? 0) + 1;
   const parents = [headCommit ?? baseCommit];
@@ -312,8 +351,8 @@ async function doSnapshot(review: ReviewRow, cause: string): Promise<{ revision:
   }
   const t = now();
   exec(
-    `insert into revisions (review_id, seq, base_commit, base_tree, head_commit, head_tree, snapshot_commit, cause, files, added, deleted, created_at)
-     values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `insert into revisions (review_id, seq, base_commit, base_tree, head_commit, head_tree, snapshot_commit, cause, files, added, deleted, created_at, base_ref, base_branch, base_why)
+     values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     review.id,
     seq,
     baseCommit,
@@ -326,10 +365,128 @@ async function doSnapshot(review: ReviewRow, cause: string): Promise<{ revision:
     added,
     deleted,
     t,
+    base.ref,
+    base.branch,
+    base.why,
   );
   exec("update reviews set updated_at = ? where id = ?", t, review.id);
   publish({ type: "revision", reviewId: review.id, seq, cause });
   return { revision: revision(review.id, seq), created: true };
+}
+
+/**
+ * What a new revision is against (see base.ts). A finished review (merged or closed) keeps the base it was given: it
+ * was reviewed against that.
+ */
+async function baseFor(review: ReviewRow, git: Git, head: string | null, tree: string, latest: RevisionRow | null, githubBase?: string): Promise<BaseChoice> {
+  const status = prStatus(review);
+  const finished = status?.state === "MERGED" || status?.state === "CLOSED";
+  if (head && !finished && !isExplore(review)) {
+    const github = hasPr(review) ? (githubBase ?? status?.base ?? null) : null;
+    const { below, merged } = await stackOf(review, git);
+    const choice = await chooseBase(git, {
+      given: review.base_ref,
+      // a review of a pull request has GitHub's base fetched (and kept up to date) as its own ref
+      github: review.source === "github" ? { branch: github, refs: [review.base_ref] } : github ? { branch: github, refs: null } : null,
+      head,
+      tree,
+      below,
+      merged,
+    });
+    if (choice) return choice.ref === review.base_ref && review.source === "github" ? { ...choice, ref: choice.branch ?? "the pull request's base" } : choice;
+  }
+  const tip = await git.revParse(review.base_ref);
+  if (tip) return { commit: (head && (await git.mergeBase(tip, head))) || tip, ref: review.base_ref, branch: null, why: "given" };
+  // the base it was given is gone (the branch below, deleted after its merge): what the last revision was against
+  if (latest)
+    return {
+      commit: latest.base_commit,
+      ref: latest.base_ref ?? shortHash(latest.base_commit),
+      branch: latest.base_branch ?? null,
+      why: latest.base_why ?? "given",
+    };
+  throw new HttpError(400, `base ref ${review.base_ref} no longer exists`);
+}
+
+/**
+ * The branches of the repository's other reviews: open ones (one may be below this one), and merged ones with what
+ * they were merged into and the heads they were seen at (GitHub's last, and each revision's).
+ */
+async function stackOf(review: ReviewRow, git: Git) {
+  const repo = await repositoryOf(git);
+  const slug = review.gh_slug?.toLowerCase();
+  const below: string[] = [];
+  const merged: { branch: string; into: string | null; heads: string[] }[] = [];
+  const others = q<ReviewRow>(
+    "select * from reviews where id != ? and kind = 'review' and head_branch is not null and head_branch != ?",
+    review.id,
+    review.head_branch ?? "",
+  );
+  for (const r of others) {
+    const same = (slug && r.gh_slug?.toLowerCase() === slug) || (repo && existsSync(r.workdir) && (await repositoryOf(gitFor(r.workdir))) === repo);
+    if (!same) continue;
+    const st = prStatus(r);
+    if (st?.state === "MERGED") {
+      const seen = q<{ head_commit: string }>("select distinct head_commit from revisions where review_id = ? and head_commit is not null", r.id);
+      const heads = [st.prHead, st.head, ...seen.map((h) => h.head_commit)].filter((h): h is string => !!h);
+      merged.push({ branch: r.head_branch!, into: st.base ?? null, heads: [...new Set(heads)] });
+    } else if (st?.state !== "CLOSED" && !r.archived) below.push(r.head_branch!);
+  }
+  return { below, merged };
+}
+
+/**
+ * The base as the review keeps it: a moving symbolic one (HEAD) pinned, so commits made during the review stay in it;
+ * the commit of a branch that has its own open review (a session passing the branch below by its commit) named by
+ * that branch, so the review follows it when it moves.
+ */
+async function namedBase(git: Git, base: string, sha: string, ownBranch: string | null | undefined): Promise<string> {
+  if (/^(HEAD|@)([~^].*)?$/.test(base)) return sha;
+  if (!/^[0-9a-f]{7,40}$/i.test(base)) return base;
+  const repo = await repositoryOf(git);
+  if (!repo) return base;
+  for (const r of listReviews()) {
+    const state = prStatus(r)?.state;
+    if (!r.head_branch || r.head_branch === ownBranch || isExplore(r) || state === "MERGED" || state === "CLOSED" || !existsSync(r.workdir)) continue;
+    if ((await repositoryOf(gitFor(r.workdir))) !== repo) continue;
+    if ((await git.revParse(`refs/heads/${r.head_branch}`)) === sha) return r.head_branch;
+  }
+  return base;
+}
+
+/**
+ * The tip of the pull request's base branch as GitHub has it, to reproduce GitHub's diff. For a local review that is
+ * the remote's branch: the developer's own may be ahead, and the review itself may be against something else for now
+ * (the merged branch below). A review of a pull request has it fetched as its base.
+ */
+export async function githubBaseTip(review: ReviewRow): Promise<string | null> {
+  const git = gitFor(review.workdir);
+  const branch = prStatus(review)?.base;
+  if (review.source === "local" && branch && review.gh_slug) {
+    const remote = await remoteForSlug(git, review.gh_slug);
+    for (const ref of [remote && `refs/remotes/${remote}/${branch}`, `refs/heads/${branch}`]) {
+      const tip = ref ? await git.revParse(ref) : null;
+      if (tip) return tip;
+    }
+  }
+  return git.revParse(review.base_ref);
+}
+
+/**
+ * The pull request was retargeted (GitHub's base is not the one stored): the one whose branch it was based on is
+ * likely merged. Its state is read now, not at the overview's next check, so that the new revision can stay against
+ * that branch's last commit until main is merged in.
+ */
+async function baseMoved(review: ReviewRow, info: PrInfo) {
+  const was = prStatus(review)?.base;
+  if (!was || was === info.baseRefName) return;
+  const below = q1<ReviewRow>(
+    "select * from reviews where gh_slug = ? and head_branch = ? and pr_number is not null and id != ?",
+    review.gh_slug,
+    was,
+    review.id,
+  );
+  if (below) await refreshPrState(below);
 }
 
 /**
@@ -432,9 +589,14 @@ async function localPrStatus(review: ReviewRow, rev: RevisionRow, info: PrInfo |
 /** A local review and GitHub: snapshot the checkout, link the branch's PR once there is one, its state and comments. */
 async function syncLocalReview(review: ReviewRow, cause?: string) {
   review = await linkPr(review).catch(() => review);
-  const res = await snapshot(review, cause ?? "refresh");
+  // GitHub first: the pull request's base decides what the new revision is against (it changes when the pull request
+  // below is merged, or the stack is reordered)
+  const info = hasPr(review) ? await prView({ slug: review.gh_slug!, number: review.pr_number! }).catch((e: Error) => e) : null;
+  const known = info instanceof Error ? null : info;
+  if (known) await baseMoved(review, known);
+  const res = await snapshot(review, cause ?? "refresh", known ? { githubBase: known.baseRefName } : {});
+  if (info instanceof Error) throw info;
   if (!review.gh_slug) return { ...res, pr: null, comments: undefined };
-  const info = hasPr(review) ? await prView({ slug: review.gh_slug, number: review.pr_number! }) : null;
   const status = await localPrStatus(review, res.revision, info);
   exec("update reviews set pr_status = ? where id = ?", JSON.stringify(status), review.id);
   publish({ type: "review", reviewId: review.id });
@@ -453,14 +615,7 @@ export async function refreshFromGithub(review: ReviewRow, known?: PrInfo) {
   const info = known ?? (await prView({ slug: review.gh_slug!, number: review.pr_number! }));
   const old = prStatus(review);
   const pr = fromPr(info, old);
-  if (
-    !old ||
-    old.prHead !== info.headRefOid ||
-    old.state !== pr.state ||
-    old.draft !== pr.draft ||
-    (old.author ?? null) !== pr.author ||
-    !sameApproval(old.approval, pr.approval)
-  ) {
+  if (!old || old.prHead !== info.headRefOid || prChanged(old, pr)) {
     const latest = revision(review.id);
     let status: PrStatus;
     if (review.source === "local") status = await localPrStatus(review, latest, info);
@@ -502,7 +657,8 @@ export async function syncGithub(review: ReviewRow, cause?: string) {
   if (r.info.title) exec("update reviews set description = ? where id = ?", r.info.body ?? "", review.id);
   // commits from the developer's branch that are not on GitHub yet, or what was pushed to the PR
   const label = !r.moved ? "github sync" : r.headSha !== r.prHead ? (cause ?? "local commits") : cause ? `github push: ${cause}` : "github push";
-  const res = await snapshot(review, label);
+  await baseMoved(review, r.info);
+  const res = await snapshot(review, label, { githubBase: r.info.baseRefName });
   const status: PrStatus = {
     ...fromPr(r.info, prStatus(review)),
     url: r.info.url ?? review.pr_url,
@@ -534,35 +690,38 @@ export async function refreshPrStates(minAge = 60_000): Promise<void> {
     return hasPr(r) && !isExplore(r) && state !== "MERGED" && state !== "CLOSED" && Date.now() - (prChecked.get(r.id) ?? 0) >= minAge;
   });
   for (const r of due) prChecked.set(r.id, Date.now());
-  const one = async (r: ReviewRow) => {
-    const info = await prView({ slug: r.gh_slug!, number: r.pr_number! }).catch(() => null); // unreachable: the stored state stays
-    if (!info) return;
-    // merged or closed since it was last seen: the check a review gets while open, once (its last comments come in;
-    // it is not checked again). Should that fail, the state is still stored below.
-    if (
-      (info.state === "MERGED" || info.state === "CLOSED") &&
-      (await refreshFromGithub(getReview(r.id), info).then(
-        () => true,
-        () => false,
-      ))
-    )
-      return;
-    const old = prStatus(getReview(r.id)); // as it is now: a sync may have written it meanwhile
-    const pr = fromPr(info, old);
-    if (old && old.state === pr.state && old.draft === pr.draft && (old.author ?? null) === pr.author && sameApproval(old.approval, pr.approval)) return;
-    const status: PrStatus = old
-      ? { ...old, ...pr, url: pr.url ?? old.url }
-      : { ...pr, prHead: "", head: "", ahead: 0, behind: 0, diverged: false, local: r.source === "local", at: now() };
-    exec("update reviews set pr_status = ? where id = ?", JSON.stringify(status), r.id);
-    publish({ type: "review", reviewId: r.id });
-  };
   // a few at a time: one `gh` call each
   const queue = [...due];
   await Promise.all(
     Array.from({ length: Math.min(4, queue.length) }, async () => {
-      for (let r = queue.shift(); r; r = queue.shift()) await one(r);
+      for (let r = queue.shift(); r; r = queue.shift()) await refreshPrState(r);
     }),
   );
+}
+
+/** Read one pull request's state again, and store what it says (see refreshPrStates). */
+async function refreshPrState(r: ReviewRow) {
+  prChecked.set(r.id, Date.now());
+  const info = await prView({ slug: r.gh_slug!, number: r.pr_number! }).catch(() => null); // unreachable: the stored state stays
+  if (!info) return;
+  // merged or closed since it was last seen: the check a review gets while open, once (its last comments come in;
+  // it is not checked again). Should that fail, the state is still stored below.
+  if (
+    (info.state === "MERGED" || info.state === "CLOSED") &&
+    (await refreshFromGithub(getReview(r.id), info).then(
+      () => true,
+      () => false,
+    ))
+  )
+    return;
+  const old = prStatus(getReview(r.id)); // as it is now: a sync may have written it meanwhile
+  const pr = fromPr(info, old);
+  if (old && !prChanged(old, pr)) return;
+  const status: PrStatus = old
+    ? { ...old, ...pr, url: pr.url ?? old.url }
+    : { ...pr, prHead: "", head: "", ahead: 0, behind: 0, diverged: false, local: r.source === "local", at: now() };
+  exec("update reviews set pr_status = ? where id = ?", JSON.stringify(status), r.id);
+  publish({ type: "review", reviewId: r.id });
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -647,6 +806,14 @@ async function startReviewNow(top: string, input: StartReviewInput): Promise<Sta
   const descriptionIgnored = describe(found);
   // linked first: a PR review finds the developer's local branch through its linked sessions
   await link(found);
+  // named again (the stack was reordered): against that from now on. With a pull request, GitHub's base decides.
+  if (input.base?.trim() && found.source === "local") {
+    const git = gitFor(found.workdir);
+    const sha = await git.revParse(input.base.trim());
+    if (!sha) throw new HttpError(400, `unknown base ref: ${input.base.trim()}`);
+    const base = await namedBase(git, input.base.trim(), sha, found.head_branch);
+    if (base !== found.base_ref) exec("update reviews set base_ref = ? where id = ?", base, found.id);
+  }
   const review = getReview(found.id);
   const cause = input.cause ?? "refresh";
   let res: { revision: RevisionRow; created: boolean; pr?: PrStatus | null };

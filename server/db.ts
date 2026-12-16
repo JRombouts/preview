@@ -214,6 +214,10 @@ const COLUMNS: [table: string, column: string, def: string][] = [
   ["reviews", "title_by", "text"],
   // 'review' (a change: base → head) or 'explore' (a whole codebase, to understand it; see explore.ts)
   ["reviews", "kind", "text not null default 'review'"],
+  // what a revision is against (see base.ts): the ref it was found as, that branch's name, and why that one
+  ["revisions", "base_ref", "text"],
+  ["revisions", "base_branch", "text"],
+  ["revisions", "base_why", "text"],
 ];
 
 export function getDb(): DB {

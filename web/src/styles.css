@@ -1660,11 +1660,23 @@ pre.mermaid-error {
   flex: none;
   white-space: nowrap;
 }
+/* a stack of branches: each one indented under the one it is on */
+.ritem.stacked {
+  margin-left: calc(var(--depth) * 20px);
+}
+.stackon {
+  flex: none;
+  font-size: 12px;
+  white-space: nowrap;
+}
 /* narrow: the tags and ✕ on top, then the title, then the counts */
 @media (max-width: 600px) {
   .ritem {
     flex-wrap: wrap;
     row-gap: 2px;
+  }
+  .ritem.stacked {
+    margin-left: calc(var(--depth) * 10px);
   }
   .ritem > .rtitle {
     order: 1;

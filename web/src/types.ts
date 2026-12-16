@@ -36,7 +36,17 @@ export interface Review {
   last_added?: number;
   last_deleted?: number;
   last_files?: number;
+  /** what the latest revision is against (see Revision) */
+  last_base_ref?: string | null;
+  last_base_branch?: string | null;
+  last_base_why?: BaseWhy | null;
 }
+
+/**
+ * Why a revision is against its base (server/base.ts): the one it was `given`, the pull request's base on `github`,
+ * the branch of the open review `below` it, or the last commit of the pull request below that was `merged`.
+ */
+export type BaseWhy = "given" | "github" | "below" | "merged";
 
 export interface Revision {
   id: number;
@@ -49,6 +59,10 @@ export interface Revision {
   added: number;
   deleted: number;
   created_at: number;
+  /** what it is against: the ref it was found as, that branch, and why (null: recorded before this was) */
+  base_ref?: string | null;
+  base_branch?: string | null;
+  base_why?: BaseWhy | null;
 }
 
 export interface FileEntry {
