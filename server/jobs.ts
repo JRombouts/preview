@@ -424,7 +424,7 @@ export async function buildPrompt(
       "## Change under review",
       `- Title: ${review.title}`,
       `- Working directory: ${review.workdir}`,
-      `- Base: ${rev.base_commit} (${review.base_ref})`,
+      `- Base: ${rev.base_commit} (${rev.base_ref ?? review.base_ref})`,
       `- Head: ${headDesc} — review revision r${rev.seq}`,
       `- The full change is \`git diff ${rev.base_commit}\` in the working directory${review.pr_url ? ` (GitHub PR ${review.pr_url})` : ""}.`,
     );

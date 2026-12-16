@@ -21,6 +21,7 @@ import {
   addComment,
   createThread,
   getThread,
+  githubBaseTip,
   hasPr,
   prStatus,
   revision,
@@ -133,7 +134,7 @@ interface PendingRow {
 async function githubDiff(review: ReviewRow, prHead: string) {
   const git = gitFor(review.workdir);
   if ((await git.tryRun(["cat-file", "-e", `${prHead}^{commit}`])) === null) return null;
-  const tip = await git.revParse(review.base_ref);
+  const tip = await githubBaseTip(review);
   const mb = (tip && (await git.mergeBase(tip, prHead))) || revision(review.id).base_commit;
   const cs = await computeChangeSet(git, await git.treeOf(mb), await git.treeOf(prHead));
   return { git, cs };

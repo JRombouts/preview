@@ -8,6 +8,7 @@ import { SessionPanel } from "./Session";
 import { RepoMap } from "./RepoMap";
 import { NextSteps } from "./NextSteps";
 import { PrDescription } from "./PrDescription";
+import type { BaseWhy, Review, Revision } from "../types";
 
 export function Panel() {
   const panel = useStore((s) => s.panel);
@@ -43,6 +44,27 @@ export function Panel() {
         {panel === "overview" ? <Overview /> : panel === "threads" ? <Threads /> : panel === "session" ? <SessionPanel /> : <Activity />}
       </div>
     </aside>
+  );
+}
+
+const short = (ref: string) => (/^[0-9a-f]{40}$/.test(ref) ? ref.slice(0, 10) : ref);
+
+const BASE_WHY: Record<BaseWhy, string> = {
+  given: "",
+  github: "the pull request's base",
+  below: "the branch below, which has its own review",
+  merged: "the pull request below was merged: its last commit, until main is merged in",
+};
+
+/** What the revision shown is against, and why that (a stack's base moves; see server/base.ts). */
+function BaseOf({ review, revision }: { review: Review; revision: Revision | undefined }) {
+  const ref = revision?.base_ref ?? review.base_ref;
+  const why = revision?.base_why ? BASE_WHY[revision.base_why] : "";
+  return (
+    <span>
+      <code title={revision ? `merge base ${revision.base_commit.slice(0, 10)}` : undefined}>{short(ref)}</code>
+      {why && <span className="muted"> ({why})</span>}
+    </span>
   );
 }
 
@@ -94,7 +116,7 @@ function Overview() {
         )}
         {!explore && (
           <div className="kv small">
-            <span className="muted">base</span> <code>{review.base_ref.length === 40 ? review.base_ref.slice(0, 10) : review.base_ref}</code>
+            <span className="muted">base</span> <BaseOf review={review} revision={revisions.find((r) => r.seq === rev)} />
             <span className="muted">head</span> <code>{review.head_ref === "WORKTREE" ? "working tree" : review.head_ref}</code>
           </div>
         )}
@@ -190,12 +212,14 @@ function Overview() {
       <section>
         <h4>Revisions</h4>
         <div className="revs">
-          {[...revisions].reverse().map((r) => (
+          {[...revisions].reverse().map((r, i, all) => (
             <div key={r.seq} className={`rev ${r.seq === rev ? "current" : ""} ${compare === r.seq ? "cmp" : ""}`}>
               <button className="mini ghost" onClick={() => void gotoRevision(r.seq)} title="View this revision">
                 r{r.seq}
               </button>
               <span className="small ellipsis" title={r.cause}>
+                {/* against another base than the revision before it (a stack moved): said first */}
+                {r.base_ref && all[i + 1]?.base_ref && r.base_ref !== all[i + 1].base_ref && <span className="muted">base → {short(r.base_ref)} · </span>}
                 {r.cause}
               </span>
               <span className="spacer" />

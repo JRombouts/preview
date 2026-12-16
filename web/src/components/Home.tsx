@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
+import { stackRows } from "../stacks";
 import { prStatusOf } from "../store";
 import type { Review } from "../types";
 
@@ -167,10 +168,28 @@ export function Home() {
       {!reviews && !err && <div className="spinner" />}
       {reviews?.length === 0 && <p className="muted">No reviews yet.</p>}
       <div className="rlist">
-        {reviews?.map((r) => (
-          <a key={r.id} className="ritem" href={`#/r/${r.id}`}>
+        {stackRows(reviews ?? []).map(({ review: r, on, depth }) => (
+          <a
+            key={r.id}
+            className={`ritem${depth ? " stacked" : ""}`}
+            style={depth ? { ["--depth" as string]: Math.min(depth, 4) } : undefined}
+            href={`#/r/${r.id}`}
+          >
             <span className={`tag ${r.source}`}>{r.kind === "explore" ? "explore" : r.pr_number ? `PR #${r.pr_number}` : "local"}</span>
             <PrState review={r} />
+            {on && (
+              <span className="stackon muted" title={`Stacked on ${on.title} (${on.head_branch}): shows only its own changes`}>
+                on {on.pr_number ? `#${on.pr_number}` : on.head_branch}
+              </span>
+            )}
+            {r.last_base_why === "merged" && (
+              <span
+                className="tag prstate warn"
+                title={`The pull request below (${r.last_base_branch}) was merged. Until main is merged into this branch, the review shows its changes against that branch's last commit.`}
+              >
+                below merged
+              </span>
+            )}
             <span className="rtitle ellipsis">{r.title}</span>
             <span className="spacer" />
             <span className="small muted">
