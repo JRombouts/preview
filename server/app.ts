@@ -1,7 +1,7 @@
 // HTTP API (Hono). Bound to localhost; mutating requests require a custom header so that no other website
 // can drive the agents through the user's browser (CSRF), and the Host header is checked (DNS rebinding).
 
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
@@ -51,6 +51,15 @@ import { ackInbox, deliveredBy, inbox, markPatchesApplied, pendingPatches, revie
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { whoisLogin } from "./tailscale.ts";
 import { env } from "./env.ts";
+
+/**
+ * A request's JSON body, as an object whose fields each route checks itself (hono types it as unknown). Anything
+ * else (null, an array, a number) is an empty object: the route then answers that a field is missing.
+ */
+async function bodyOf(c: Context): Promise<Record<string, any>> {
+  const b: unknown = await c.req.json();
+  return b !== null && typeof b === "object" && !Array.isArray(b) ? (b as Record<string, any>) : {};
+}
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // PREVIEW_WEB_DIR: serve the UI from another build (e.g. testing a UI change while the live server keeps dist/)
@@ -126,10 +135,10 @@ export function createApp(opts: AppOptions = {}) {
     await refreshPrStates();
     return c.json(listReviews());
   });
-  app.post("/api/reviews", async (c) => c.json(await createReview(await c.req.json())));
+  app.post("/api/reviews", async (c) => c.json(await createReview(await bodyOf(c))));
   // a session asks for a review of its checkout (MCP start_review): the branch's review, or a new one
   app.post("/api/reviews/start", async (c) => {
-    const b = await c.req.json();
+    const b = await bodyOf(c);
     const str = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.slice(0, max) : undefined);
     const session = typeof b.session === "string" && /^[0-9a-f-]{36}$/.test(b.session) ? b.session : null;
     const author = typeof b.author === "string" && /^[a-z][\w-]{0,39}$/i.test(b.author) && b.author !== "me" ? b.author : "session";
@@ -167,7 +176,7 @@ export function createApp(opts: AppOptions = {}) {
   // the pull request's title and description before there is one: the session writes them, the reviewer edits them
   app.put("/api/reviews/:id/description", async (c) => {
     const r = getReview(Number(c.req.param("id")));
-    const b = await c.req.json();
+    const b = await bodyOf(c);
     if (b.author !== undefined && !(typeof b.author === "string" && /^[a-z][\w-]{0,39}$/i.test(b.author)))
       throw new HttpError(400, "author: a name like session (letters, digits, - and _)");
     const author: string = b.author ?? "me";
@@ -184,7 +193,7 @@ export function createApp(opts: AppOptions = {}) {
   });
   app.post("/api/reviews/:id/refresh", async (c) => {
     const r = getReview(Number(c.req.param("id")));
-    const body = await c.req.json().catch(() => ({}));
+    const body = await bodyOf(c).catch((): Record<string, any> => ({})); // no body: a plain refresh
     const cause = typeof body.cause === "string" ? body.cause.slice(0, 200) : undefined;
     const t0 = Date.now();
     const via = opts.remote ? "(tailnet)" : "(local)";
@@ -228,7 +237,7 @@ export function createApp(opts: AppOptions = {}) {
   app.get("/api/reviews/:id/tree", async (c) => c.json(await revisionFiles(getReview(Number(c.req.param("id"))), num(c.req.query("rev")))));
   app.post("/api/reviews/:id/open", async (c) => {
     const r = getReview(Number(c.req.param("id")));
-    const b = await c.req.json();
+    const b = await bodyOf(c);
     return c.json(await openFiles(r, b.rev ?? null, Array.isArray(b.paths) ? b.paths : []));
   });
   app.get("/api/reviews/:id/files", async (c) => {
@@ -238,7 +247,7 @@ export function createApp(opts: AppOptions = {}) {
   });
   app.post("/api/reviews/:id/details", async (c) => {
     const r = getReview(Number(c.req.param("id")));
-    const b = await c.req.json();
+    const b = await bodyOf(c);
     return c.json(await fileDetails(r, b.rev ?? null, b.paths ?? [], { ws: !!b.ws, compare: b.compare ?? null }));
   });
   app.get("/api/reviews/:id/blob/:sha", async (c) => {
@@ -296,14 +305,14 @@ export function createApp(opts: AppOptions = {}) {
   });
   app.post("/api/reviews/:id/sessions/:sid", async (c) => {
     const r = getReview(Number(c.req.param("id")));
-    const b = await c.req.json();
+    const b = await bodyOf(c);
     setSessionState(r, c.req.param("sid"), b.state === "pinned" || b.state === "hidden" ? b.state : null);
     publish({ type: "sessions", reviewId: r.id });
     return c.json({ ok: true });
   });
   app.post("/api/reviews/:id/prefs", async (c) => {
     const r = getReview(Number(c.req.param("id")));
-    const b = await c.req.json();
+    const b = await bodyOf(c);
     const author = ["auto", "fork", "digest", "off"].includes(b.author) ? b.author : undefined;
     const patch: Parameters<typeof setReviewPrefs>[1] = author ? { author } : {};
     if (b.ghNoReply && Number.isInteger(b.ghNoReply.thread)) {
@@ -328,13 +337,13 @@ export function createApp(opts: AppOptions = {}) {
   });
   app.post("/api/reviews/:id/provenance", async (c) => {
     const r = getReview(Number(c.req.param("id")));
-    const b = await c.req.json();
+    const b = await bodyOf(c);
     return c.json(await provenanceFor(r, b.rev ?? null, Array.isArray(b.paths) ? b.paths.map(String) : []));
   });
 
   app.post("/api/reviews/:id/repomap", async (c) => {
     const r = getReview(Number(c.req.param("id")));
-    const b = await c.req.json();
+    const b = await bodyOf(c);
     return c.json(await repoMap(r, b.rev ?? null, Array.isArray(b.paths) ? b.paths.map(String).slice(0, 20000) : []));
   });
 
@@ -343,7 +352,7 @@ export function createApp(opts: AppOptions = {}) {
   // time: the first is offered the items, the second nothing. Unacknowledged items are offered again later.
   const offered = new Map<string, { cursor: string; at: number }>();
   app.post("/api/inbox", async (c) => {
-    const b = await c.req.json();
+    const b = await bodyOf(c);
     if (typeof b.cwd !== "string" || !b.cwd.startsWith("/")) throw new HttpError(400, "cwd (absolute path) required");
     const session = typeof b.session === "string" && /^[0-9a-f-]{36}$/.test(b.session) ? b.session : null;
     const res = await inbox(b.cwd, session);
@@ -362,7 +371,7 @@ export function createApp(opts: AppOptions = {}) {
     return c.json(res);
   });
   app.post("/api/inbox/ack", async (c) => {
-    const b = await c.req.json();
+    const b = await bodyOf(c);
     if (typeof b.cwd !== "string" || !b.cwd.startsWith("/") || typeof b.cursor !== "object" || !b.cursor) throw new HttpError(400, "cwd and cursor required");
     const session = typeof b.session === "string" && /^[0-9a-f-]{36}$/.test(b.session) ? b.session : null;
     for (const rid of Object.keys(b.cursor)) getReview(Number(rid));
@@ -371,7 +380,7 @@ export function createApp(opts: AppOptions = {}) {
     return c.json({ ok: true });
   });
   app.post("/api/resolve", async (c) => {
-    const b = await c.req.json();
+    const b = await bodyOf(c);
     if (typeof b.cwd !== "string" || !b.cwd.startsWith("/")) throw new HttpError(400, "cwd (absolute path) required");
     const session = typeof b.session === "string" && /^[0-9a-f-]{36}$/.test(b.session) ? b.session : null;
     return c.json((await reviewsFor(b.cwd, session, { wait: true })).map((r) => ({ id: r.id, title: r.title, workdir: r.workdir })));
@@ -379,7 +388,7 @@ export function createApp(opts: AppOptions = {}) {
   app.get("/api/reviews/:id/agent-patches", async (c) => c.json(await pendingPatches(getReview(Number(c.req.param("id"))))));
   app.post("/api/reviews/:id/agent-patches/applied", async (c) => {
     const r = getReview(Number(c.req.param("id")));
-    const b = await c.req.json();
+    const b = await bodyOf(c);
     markPatchesApplied(r, Number(b.through));
     return c.json({ ok: true });
   });
@@ -387,7 +396,7 @@ export function createApp(opts: AppOptions = {}) {
   // ---- marks -----------------------------------------------------------------------------------------
   app.post("/api/reviews/:id/marks", async (c) => {
     const r = getReview(Number(c.req.param("id")));
-    const b = await c.req.json();
+    const b = await bodyOf(c);
     return c.json(await addMarks(r, b.rev ?? null, b.marks ?? [], { ws: !!b.ws }));
   });
 
@@ -398,7 +407,7 @@ export function createApp(opts: AppOptions = {}) {
   });
   app.post("/api/reviews/:id/threads", async (c) => {
     const r = getReview(Number(c.req.param("id")));
-    const b = await c.req.json();
+    const b = await bodyOf(c);
     const author = typeof b.author === "string" && b.author.trim() ? b.author.trim().slice(0, 40) : "me";
     // the reviewer's comment for their GitHub review: checked before anything is stored; never seen by an agent
     const toReview = !!b.github_review && author === "me";
@@ -418,7 +427,7 @@ export function createApp(opts: AppOptions = {}) {
   app.post("/api/threads/:tid/comments", async (c) => {
     const t = getThread(Number(c.req.param("tid")));
     const r = getReview(t.review_id);
-    const b = await c.req.json();
+    const b = await bodyOf(c);
     const author = typeof b.author === "string" && b.author.trim() ? b.author.trim().slice(0, 40) : "me";
     if (b.github && author === "me") {
       // the reviewer's reply, posted on GitHub (their choice, per reply); starts no agent
@@ -441,7 +450,7 @@ export function createApp(opts: AppOptions = {}) {
   // The developer's session proposes a reply for GitHub (by thread, or by the GitHub comment's id or URL). Only stored:
   // the reviewer sees exactly what would be posted, and posts it themselves.
   app.put("/api/github-drafts", async (c) => {
-    const b = await c.req.json();
+    const b = await bodyOf(c);
     let threadId = Number(b.thread_id) || null;
     if (!threadId && b.github_comment != null) {
       if (!b.review_id) throw new HttpError(400, "review_id is needed with github_comment");
@@ -458,7 +467,7 @@ export function createApp(opts: AppOptions = {}) {
   });
   app.post("/api/threads/:tid/github-draft/post", async (c) => {
     const t = getThread(Number(c.req.param("tid")));
-    const b = await c.req.json();
+    const b = await bodyOf(c);
     const comment = await postGithubDraft(getReview(t.review_id), t.id, String(b.text ?? ""));
     return c.json({ comment });
   });
@@ -475,7 +484,7 @@ export function createApp(opts: AppOptions = {}) {
   app.get("/api/reviews/:id/github-review", async (c) => c.json(await githubReviewPlan(getReview(Number(c.req.param("id"))))));
   app.post("/api/reviews/:id/github-review", async (c) => {
     const r = getReview(Number(c.req.param("id")));
-    const b = await c.req.json();
+    const b = await bodyOf(c);
     // the plan the reviewer saw (GET …/github-review: prHead and each item): only exactly that goes out
     if (
       !Array.isArray(b.expected) ||
@@ -488,21 +497,21 @@ export function createApp(opts: AppOptions = {}) {
   app.put("/api/comments/:cid/github-review", async (c) => {
     const id = Number(c.req.param("cid"));
     const t = getThread(Number(q1<{ thread_id: number }>("select thread_id from comments where id = ?", id)?.thread_id));
-    const b = await c.req.json();
+    const b = await bodyOf(c);
     setPending(getReview(t.review_id), id, !!b.on);
     return c.json({ ok: true });
   });
   app.patch("/api/comments/:cid", async (c) => {
     const id = Number(c.req.param("cid"));
     const t = getThread(Number(q1<{ thread_id: number }>("select thread_id from comments where id = ?", id)?.thread_id));
-    const b = await c.req.json();
+    const b = await bodyOf(c);
     editPending(getReview(t.review_id), id, String(b.body ?? ""));
     return c.json({ ok: true });
   });
 
   app.patch("/api/threads/:tid", async (c) => {
     const t = getThread(Number(c.req.param("tid")));
-    const b = await c.req.json();
+    const b = await bodyOf(c);
     if (b.status) setThreadStatus(t.id, b.status);
     publish({ type: "thread", reviewId: t.review_id, threadId: t.id });
     return c.json({ ok: true });
@@ -516,7 +525,7 @@ export function createApp(opts: AppOptions = {}) {
   app.get("/api/templates", (c) => c.json(templatesFor(c.req.query("kind") === "explore" ? "explore" : "review").map(({ ask: _ask, ...t }) => t)));
   app.post("/api/reviews/:id/explain", async (c) => {
     const r = getReview(Number(c.req.param("id")));
-    const b = await c.req.json();
+    const b = await bodyOf(c);
     const tpl = templateById(b.template ?? "explain", r.kind);
     if (!tpl) throw new HttpError(400, "unknown template");
     const agent = getAgent(b.agent ?? "claude");
