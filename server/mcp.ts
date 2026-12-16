@@ -69,7 +69,7 @@ const TOOLS = [
         base: {
           type: "string",
           description:
-            "What to compare against when the review starts. Default: the repository's default branch. For a branch stacked on another branch: that branch.",
+            "What to compare against. Default: the repository's default branch. For a branch stacked on another branch: that branch, by name (not its commit), so the review follows it. Passing it again moves an existing review (after the stack was reordered). Once the pull request is open, its base on GitHub decides; when the pull request below is merged, the review stays against that branch's last commit until main is merged in.",
         },
         summary: { type: "string", description: "On later calls: what changed since the last revision" },
       },
@@ -244,7 +244,13 @@ async function call(name: string, a: Record<string, any>): Promise<string> {
         `Link for the user: ${r.url}`,
       ];
       if (!r.files) lines.push("There is nothing to review yet: no changes against the base. Did you pass the checkout you edited as `path`?");
-      if (r.pr_url) lines.push(`It follows the pull request ${r.pr_url}.`);
+      if (r.pr_url)
+        lines.push(
+          `It follows the pull request ${r.pr_url}${r.base_why === "github" || r.base_why === "merged" ? " and its base on GitHub (not `base`)" : ""}.`,
+        );
+      if (r.base_why === "below") lines.push(`It is against ${r.base}: the branch below this one, which has its own review.`);
+      if (r.base_why === "merged")
+        lines.push(`The pull request below (${r.base}) was merged: until main is merged into this branch, the review is against that branch's last commit.`);
       if (r.pr?.ahead) lines.push(`${r.pr.ahead} commit${r.pr.ahead > 1 ? "s are" : " is"} not on GitHub yet: don't push until the user asks.`);
       if (r.description_ignored) lines.push(`Your title and description were not used: ${r.description_ignored}`);
       else if (!r.has_description && !r.pr_url)

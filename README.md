@@ -179,6 +179,15 @@ page's list of reviews shows where each pull request stands on GitHub (approved,
 closed; who reviewed it on hover), read again each time you come back to it. Only people's reviews count: a code
 review bot's comments or approval don't make a pull request reviewed.
 
+**Stacked branches.** Each review in a stack shows its own branch's change, not the stack's, and keeps doing so when
+the stack changes. Before there is a pull request, a branch is reviewed against the branch below it, by name, so the
+review follows it through review rounds and rebases. If the stack is reordered, it switches to the branch of
+whichever open review is now below it. Once the pull request is open, its base on GitHub decides. When the pull
+request below is squash-merged and this one retargeted to main, the branch still carries the lower branch's commits
+until main is merged into it. Until then the review stays against that branch's last commit, and the start page says
+*below merged*. If the pull request below was closed without merging, its changes become this one's. The start page
+lists a stack together, bottom up ("on #12"); each revision says what it is against.
+
 Informational threads can be resolved in one click.
 
 **GitHub comments.** Once there is a PR, `g p` (and every sync) also imports the PR's comments from GitHub, read-only:

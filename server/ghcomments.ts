@@ -16,7 +16,7 @@
 
 import { exec, q, q1 } from "./db.ts";
 import { gh } from "./github.ts";
-import { HttpError, changeSetFor, createThread, revision, revisions, type CommentRow, type ReviewRow } from "./reviews.ts";
+import { HttpError, changeSetFor, createThread, githubBaseTip, revision, revisions, type CommentRow, type ReviewRow } from "./reviews.ts";
 import { gitFor, splitLines } from "./git.ts";
 import { loadAgents, mentionedAgents, unquoted } from "./agents.ts";
 import { mentionsSession, sessionAnsweredLast } from "./handoff.ts";
@@ -180,7 +180,7 @@ async function threadAtCommit(
   const git = gitFor(review.workdir);
   let at0: string | null = commit;
   if (side === "base") {
-    const tip = await git.revParse(review.base_ref);
+    const tip = await githubBaseTip(review);
     at0 = tip ? await git.mergeBase(tip, commit) : null;
     if (!at0) return null;
   }
